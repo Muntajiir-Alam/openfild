@@ -1,0 +1,169 @@
+import { BrandKitDTO, CharacterDTO } from '@studio/shared-types';
+import { getStorageService } from '../../config/storage';
+import { BadRequestError, NotFoundError } from '../../shared/middleware/error-handler';
+import { PollinationsProvider } from '../pipeline/visual.service';
+import { BrandKitModel, toBrandKitDTO } from './brandKit.model';
+import { CharacterModel, toCharacterDTO } from './character.model';
+import {
+  CreateBrandKitBody,
+  CreateCharacterBody,
+  UpdateBrandKitBody,
+  UpdateCharacterBody,
+} from './vault.schema';
+
+const pollinationsClient = new PollinationsProvider();
+
+// ─── Characters ───────────────────────────────────────────────────────────────
+
+export async function listCharacters(): Promise<CharacterDTO[]> {
+  const docs = await CharacterModel.find().sort({ createdAt: -1 });
+  return docs.map(toCharacterDTO);
+}
+
+export async function createCharacter(input: CreateCharacterBody): Promise<CharacterDTO> {
+  const doc = await CharacterModel.create({
+    name: input.name,
+    role: input.role ?? null,
+    visualDescription: input.visualDescription,
+    defaultSeed:
+      input.defaultSeed ?? Math.floor(Math.random() * 900_000_000) + 1000,
+    previewImageUrl: null,
+  });
+  return toCharacterDTO(doc);
+}
+
+export async function updateCharacter(
+  id: string,
+  input: UpdateCharacterBody,
+): Promise<CharacterDTO> {
+  const updated = await CharacterModel.findByIdAndUpdate(
+    id,
+    { $set: input },
+    { new: true, runValidators: true },
+  );
+  if (!updated) {
+    throw new NotFoundError('Character', id);
+  }
+  return toCharacterDTO(updated);
+}
+
+export async function deleteCharacter(id: string): Promise<{ id: string }> {
+  const deleted = await CharacterModel.findByIdAndDelete(id);
+  if (!deleted) {
+    throw new NotFoundError('Character', id);
+  }
+  return { id };
+}
+
+export async function generateCharacterPreview(id: string): Promise<CharacterDTO> {
+  const doc = await CharacterModel.findById(id);
+  if (!doc) {
+    throw new NotFoundError('Character', id);
+  }
+
+  const portraitPrompt = `${doc.visualDescription}, centered character portrait headshot, clean lighting, crisp detail`;
+  const result = await pollinationsClient.generateImage({
+    prompt: portraitPrompt,
+    width: 768,
+    height: 768,
+    seed: doc.defaultSeed,
+  });
+
+  const storageKey = `vault/characters/${id}_${Date.now()}.jpg`;
+  const previewImageUrl = await getStorageService().saveFile(result.buffer, storageKey);
+
+  doc.previewImageUrl = previewImageUrl;
+  await doc.save();
+
+  return toCharacterDTO(doc);
+}
+
+// ─── Brand Kits ───────────────────────────────────────────────────────────────
+
+export async function listBrandKits(): Promise<BrandKitDTO[]> {
+  const docs = await BrandKitModel.find().sort({ createdAt: -1 });
+  return docs.map(toBrandKitDTO);
+}
+
+export async function createBrandKit(input: CreateBrandKitBody): Promise<BrandKitDTO> {
+  const doc = await BrandKitModel.create({
+    name: input.name,
+    logoUrl: null,
+    logoPosition: input.logoPosition ?? 'top-right',
+    logoOpacity: input.logoOpacity ?? 0.75,
+    defaultStylePreset: input.defaultStylePreset ?? 'dark_documentary',
+    defaultVoiceId: input.defaultVoiceId ?? 'hi-IN-MadhurNeural',
+    captionTheme: {
+      fontFamily:
+        input.captionTheme?.fontFamily ??
+        '"Noto Sans", "Noto Sans Devanagari", "Plus Jakarta Sans", Arial, sans-serif',
+      primaryColor: input.captionTheme?.primaryColor ?? '#FFFFFF',
+      highlightColor: input.captionTheme?.highlightColor ?? '#FACC15',
+      strokeColor: input.captionTheme?.strokeColor ?? '#000000',
+    },
+  });
+  return toBrandKitDTO(doc);
+}
+
+export async function updateBrandKit(
+  id: string,
+  input: UpdateBrandKitBody,
+): Promise<BrandKitDTO> {
+  const doc = await BrandKitModel.findById(id);
+  if (!doc) {
+    throw new NotFoundError('BrandKit', id);
+  }
+
+  if (input.name !== undefined) doc.name = input.name;
+  if (input.logoPosition !== undefined) doc.logoPosition = input.logoPosition;
+  if (input.logoOpacity !== undefined) doc.logoOpacity = input.logoOpacity;
+  if (input.defaultStylePreset !== undefined) {
+    doc.defaultStylePreset = input.defaultStylePreset;
+  }
+  if (input.defaultVoiceId !== undefined) doc.defaultVoiceId = input.defaultVoiceId;
+  if (input.captionTheme) {
+    doc.captionTheme = {
+      fontFamily: input.captionTheme.fontFamily ?? doc.captionTheme.fontFamily,
+      primaryColor: input.captionTheme.primaryColor ?? doc.captionTheme.primaryColor,
+      highlightColor: input.captionTheme.highlightColor ?? doc.captionTheme.highlightColor,
+      strokeColor: input.captionTheme.strokeColor ?? doc.captionTheme.strokeColor,
+    };
+  }
+
+  await doc.save();
+  return toBrandKitDTO(doc);
+}
+
+export async function deleteBrandKit(id: string): Promise<{ id: string }> {
+  const deleted = await BrandKitModel.findByIdAndDelete(id);
+  if (!deleted) {
+    throw new NotFoundError('BrandKit', id);
+  }
+  return { id };
+}
+
+export async function uploadBrandKitLogo(
+  id: string,
+  file: Express.Multer.File | undefined,
+): Promise<BrandKitDTO> {
+  if (!file) {
+    throw new BadRequestError('No logo file uploaded');
+  }
+  if (file.mimetype !== 'image/png' && file.mimetype !== 'image/webp') {
+    throw new BadRequestError('Logo must be a PNG or WebP image');
+  }
+
+  const doc = await BrandKitModel.findById(id);
+  if (!doc) {
+    throw new NotFoundError('BrandKit', id);
+  }
+
+  const ext = file.mimetype === 'image/webp' ? 'webp' : 'png';
+  const storageKey = `vault/brand-kits/${id}_logo_${Date.now()}.${ext}`;
+  const logoUrl = await getStorageService().saveFile(file.buffer, storageKey);
+
+  doc.logoUrl = logoUrl;
+  await doc.save();
+
+  return toBrandKitDTO(doc);
+}

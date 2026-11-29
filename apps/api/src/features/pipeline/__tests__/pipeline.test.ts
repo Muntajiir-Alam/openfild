@@ -1,0 +1,285 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { AgentEditPlanSchema, TimelineState } from '@studio/shared-types';
+import { timelineStateToCompositionProps } from '@studio/video-engine';
+import { decrypt, encrypt } from '../../../shared/tokenCrypto';
+import {
+  buildAssSubtitles,
+  getTargetResolution,
+  groupWordsIntoChunks,
+} from '../ffmpeg-render.service';
+import { stripMarkdownJsonFences } from '../llm.service';
+import { getStylePreset } from '../stylePresets';
+import {
+  buildDeterministicMacroPlan,
+  buildFixBoringLlmInstruction,
+} from '../../timeline/agentMacros';
+import { applyTimelineActionsServer } from '../orchestrator.service';
+import { deriveThumbnailHeadline } from '../thumbnail.worker';
+import { createBatchBodySchema } from '../../batches/batch.schema';
+import { buildActivityBuckets } from '../../analytics/analytics.service';
+
+test('getStylePreset resolves aliases accurately', () => {
+  assert.equal(getStylePreset('cinematic').id, 'cinematic_history');
+  assert.equal(getStylePreset('anime').id, '2d_anime');
+  assert.equal(getStylePreset('pixar').id, '3d_pixar');
+  assert.equal(getStylePreset('unknown_preset').id, 'dark_documentary');
+});
+
+test('getTargetResolution returns 1080p dimensions for 9:16 and 16:9', () => {
+  assert.deepEqual(getTargetResolution('9:16'), { width: 1080, height: 1920 });
+  assert.deepEqual(getTargetResolution('16:9'), { width: 1920, height: 1080 });
+});
+
+test('buildAssSubtitles generates word-highlighted ASS events with custom captionStyle', () => {
+  const words = [
+    { word: 'Aaj', startMs: 0, endMs: 300 },
+    { word: 'hum', startMs: 300, endMs: 600 },
+    { word: 'baat', startMs: 600, endMs: 900 },
+    { word: 'karenge.', startMs: 900, endMs: 1300 },
+  ];
+
+  const chunks = groupWordsIntoChunks(words, 3);
+  assert.equal(chunks.length, 2);
+
+  const ass = buildAssSubtitles(words, '9:16', {
+    font: 'Plus Jakarta Sans',
+    highlightColor: '#22C55E',
+    position: 'top',
+    wordsPerChunk: 2,
+  });
+  assert.ok(ass.includes('PlayResX: 1080'));
+  assert.ok(ass.includes('PlayResY: 1920'));
+  // #22C55E -> BGR &H005EC522&, Alignment=8 for top
+  assert.ok(ass.includes('&H005EC522&'));
+  assert.ok(ass.includes(',8,40,40,'));
+  assert.ok(ass.includes('{\\c&H005EC522&\\fscx110\\fscy110}Aaj{\\r} hum'));
+});
+
+test('stripMarkdownJsonFences extracts clean JSON from fenced LLM responses', () => {
+  const fenced = '```json\n{"scenes": []}\n```';
+  assert.equal(stripMarkdownJsonFences(fenced), '{"scenes": []}');
+
+  const noisy = 'Here is the result:\n{"characters": []}\nHope that helps!';
+  assert.equal(stripMarkdownJsonFences(noisy), '{"characters": []}');
+});
+
+test('encrypt and decrypt roundtrip works with TOKEN_ENCRYPTION_KEY', () => {
+  const secret = 'ya29.test_oauth_token_12345';
+  const cipherText = encrypt(secret);
+  assert.notEqual(cipherText, secret);
+  assert.equal(decrypt(cipherText), secret);
+});
+
+test('AgentEditPlanSchema validates atomic AI Copilot actions', () => {
+  const samplePlan = {
+    summary: 'Zoom scene 2 faster and add whoosh before scene 3',
+    actions: [
+      { type: 'UPDATE_SCENE_MOTION', sceneId: 'scene_2', cameraMotion: 'dynamic_action' },
+      { type: 'ADD_SFX', sceneId: 'scene_3', sfxType: 'whoosh', offsetMs: -200 },
+      { type: 'UPDATE_CAPTION_STYLE', highlightColor: '#22C55E', position: 'center' },
+    ],
+  };
+
+  const parsed = AgentEditPlanSchema.safeParse(samplePlan);
+  assert.equal(parsed.success, true);
+});
+
+test('timelineStateToCompositionProps maps TimelineState for Remotion Player & Worker', () => {
+  const timeline: TimelineState = {
+    fps: 30,
+    aspectRatio: '9:16',
+    totalDurationInFrames: 120,
+    visualTrack: [
+      {
+        id: 'vis_1',
+        sceneId: 'scene_1',
+        orderIndex: 1,
+        startFrame: 0,
+        durationInFrames: 120,
+        mediaUrl: '/storage/scene1.jpg',
+        cameraMotion: 'zoom_in',
+        transition: 'crossfade',
+      },
+    ],
+    audioTrack: [
+      {
+        id: 'aud_1',
+        sceneId: 'scene_1',
+        startFrame: 0,
+        durationInFrames: 120,
+        audioUrl: '/storage/scene1.mp3',
+        volume: 0.9,
+      },
+    ],
+    captionTrack: {
+      segments: [
+        {
+          id: 'cap_1',
+          sceneId: 'scene_1',
+          startFrame: 0,
+          durationInFrames: 120,
+          wordTimestamps: [{ word: 'Hello', startMs: 0, endMs: 400 }],
+          text: 'Hello',
+        },
+      ],
+      style: {
+        font: 'Plus Jakarta Sans',
+        highlightColor: '#22C55E',
+        position: 'bottom',
+        wordsPerChunk: 3,
+      },
+    },
+    sfxTrack: [{ id: 'sfx_1', frame: 30, sfxType: 'whoosh', volume: 0.7 }],
+    bgmTrack: { url: '/api/audio/bgm/lofi_ambient.wav', volume: 0.2, fadeOutFrames: 30 },
+    trackControls: {
+      captions: { muted: false, locked: false },
+      visuals: { muted: false, locked: false },
+      voiceover: { muted: false, locked: false },
+      sfx: { muted: false, locked: false },
+      bgm: { muted: false, locked: false },
+    },
+  };
+
+  const props = timelineStateToCompositionProps(timeline, (u: string) => `http://127.0.0.1:4000${u}`);
+  assert.equal(props.scenes.length, 1);
+  assert.equal(props.scenes[0]?.mediaUrl, 'http://127.0.0.1:4000/storage/scene1.jpg');
+  assert.equal(props.sfxTrack?.[0]?.src, 'http://127.0.0.1:4000/api/audio/sfx/whoosh.wav');
+  assert.equal(props.captionStyle?.highlightColor, '#22C55E');
+});
+
+test('buildDeterministicMacroPlan builds zero-cost actions for preset macros', () => {
+  const sampleTimeline: TimelineState = {
+    fps: 30,
+    aspectRatio: '9:16',
+    totalDurationInFrames: 360,
+    visualTrack: [
+      {
+        id: 'vis_1',
+        sceneId: 's1',
+        orderIndex: 1,
+        startFrame: 0,
+        durationInFrames: 180,
+        mediaUrl: '/storage/1.jpg',
+        cameraMotion: 'static',
+        transition: 'crossfade',
+      },
+      {
+        id: 'vis_2',
+        sceneId: 's2',
+        orderIndex: 2,
+        startFrame: 180,
+        durationInFrames: 180,
+        mediaUrl: '/storage/2.jpg',
+        cameraMotion: 'static',
+        transition: 'crossfade',
+      },
+    ],
+    audioTrack: [
+      { id: 'a1', sceneId: 's1', startFrame: 0, durationInFrames: 180, audioUrl: '/1.mp3', volume: 1 },
+      { id: 'a2', sceneId: 's2', startFrame: 180, durationInFrames: 180, audioUrl: '/2.mp3', volume: 1 },
+    ],
+    captionTrack: {
+      segments: [],
+      style: { font: 'Plus Jakarta Sans', highlightColor: '#FACC15', position: 'bottom', wordsPerChunk: 3 },
+    },
+    sfxTrack: [],
+    bgmTrack: { url: null, volume: 0.2, fadeOutFrames: 30 },
+    trackControls: {
+      captions: { muted: false, locked: false },
+      visuals: { muted: false, locked: false },
+      voiceover: { muted: false, locked: false },
+      sfx: { muted: false, locked: false },
+      bgm: { muted: false, locked: false },
+    },
+  };
+
+  const viral = buildDeterministicMacroPlan('VIRAL_SHORTS', sampleTimeline);
+  assert.ok(viral);
+  assert.ok(viral.actions.some((a) => a.type === 'UPDATE_CAPTION_STYLE' && a.wordsPerChunk === 2));
+  assert.ok(viral.actions.some((a) => a.type === 'ADD_SFX' && a.sfxType === 'whoosh'));
+
+  const cinematic = buildDeterministicMacroPlan('CINEMATIC', sampleTimeline);
+  assert.ok(cinematic);
+  assert.ok(cinematic.actions.some((a) => a.type === 'UPDATE_VISUAL_EFFECTS' && a.filmGrain && a.vignette));
+  assert.ok(cinematic.actions.some((a) => a.type === 'UPDATE_BGM' && a.volume === 0.14));
+
+  const hook = buildDeterministicMacroPlan('HOOK_BOOSTER', sampleTimeline);
+  assert.ok(hook);
+  assert.ok(hook.actions.some((a) => a.type === 'UPDATE_SCENE_MOTION' && a.cameraMotion === 'dynamic_action'));
+  assert.ok(hook.actions.some((a) => a.type === 'UPDATE_CAPTION_STYLE' && a.highlightColor === '#22C55E'));
+
+  assert.equal(buildDeterministicMacroPlan('FIX_BORING', sampleTimeline), null);
+  const fixPrompt = buildFixBoringLlmInstruction(sampleTimeline);
+  assert.ok(fixPrompt.includes('s1'));
+
+  const applied = applyTimelineActionsServer(sampleTimeline, viral.actions);
+  assert.equal(applied.captionTrack.style.wordsPerChunk, 2);
+  assert.ok(applied.sfxTrack.some((s) => s.sfxType === 'whoosh'));
+});
+
+test('deriveThumbnailHeadline formats 3-5 punchy uppercase words cleanly', () => {
+  assert.equal(
+    deriveThumbnailHeadline('The Untold Railway Secret History Revealed', null, null, 'Fallback'),
+    'THE UNTOLD RAILWAY SECRET HISTORY',
+  );
+  assert.equal(
+    deriveThumbnailHeadline(undefined, undefined, '#Mystery *Deep* Ocean', 'Fallback'),
+    'MYSTERY DEEP OCEAN',
+  );
+});
+
+test('createBatchBodySchema validates staggered series batch payload', () => {
+  const parsed = createBatchBodySchema.parse({
+    name: 'History of Trains — Week 1',
+    items: [
+      { title: 'Ep 1', rawScript: 'In 1804 the very first steam locomotive rolled forward.' },
+      { title: 'Ep 2', rawScript: 'A century later high speed rail transformed continents.' },
+    ],
+    stylePreset: 'cinematic_history',
+    aspectRatio: '16:9',
+    macroId: 'CINEMATIC',
+    scheduleConfig: {
+      startDate: '2026-12-01T18:00:00.000Z',
+      intervalHours: 24,
+      targetPlatforms: ['YOUTUBE'],
+      stopBeforePublish: true,
+    },
+  });
+
+  assert.equal(parsed.items.length, 2);
+  assert.equal(parsed.aspectRatio, '16:9');
+  assert.equal(parsed.scheduleConfig.intervalHours, 24);
+});
+
+test('buildActivityBuckets aggregates 7d and 30d snapshots accurately', () => {
+  const now = new Date('2026-11-29T12:00:00.000Z');
+  const snapshotByDate = new Map([
+    ['2026-11-28', { videosRendered: 2, totalViews: 1500 }],
+    ['2026-11-29', { videosRendered: 3, totalViews: 2400 }],
+  ]);
+  const renderedProjectsByDate = new Map([
+    ['2026-11-29', 4],
+  ]);
+
+  const buckets7d = buildActivityBuckets({
+    range: '7d',
+    now,
+    snapshotByDate,
+    renderedProjectsByDate,
+  });
+
+  assert.equal(buckets7d.length, 7);
+  assert.equal(buckets7d[5]?.videosRendered, 2);
+  assert.equal(buckets7d[5]?.totalViews, 1500);
+  assert.equal(buckets7d[6]?.videosRendered, 4);
+  assert.equal(buckets7d[6]?.totalViews, 2400);
+
+  const buckets30d = buildActivityBuckets({
+    range: '30d',
+    now,
+    snapshotByDate,
+    renderedProjectsByDate,
+  });
+  assert.equal(buckets30d.length, 10);
+});

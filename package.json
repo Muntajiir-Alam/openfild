@@ -1,0 +1,23 @@
+{
+  "name": "OPENFILD",
+  "version": "1.0.0",
+  "private": true,
+  "description": "End-to-End AI Video Automation Studio monorepo",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "npm run build -w @studio/shared-types && npm run build -w @studio/video-engine && npm run build -w @studio/api && npm run build -w @studio/web",
+    "build:shared": "npm run build -w @studio/shared-types",
+    "dev:api": "npm run build -w @studio/shared-types && npm run dev -w @studio/api",
+    "dev:worker": "npm run build -w @studio/shared-types && npm run build -w @studio/video-engine && npm run dev:worker -w @studio/api",
+    "dev:web": "npm run build -w @studio/shared-types && npm run dev -w @studio/web",
+    "test": "npx tsx --test apps/api/src/features/pipeline/__tests__/pipeline.test.ts",
+    "typecheck": "npm run typecheck -w @studio/shared-types && npm run typecheck -w @studio/video-engine && npm run typecheck -w @studio/api && npm run typecheck -w @studio/web"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "npm": ">=10.0.0"
+  }
+}
