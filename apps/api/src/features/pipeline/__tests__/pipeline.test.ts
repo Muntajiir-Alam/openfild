@@ -32,6 +32,12 @@ import {
   parseCookieHeader,
   verifyPassword,
 } from '../../auth/auth.service';
+import { generateProceduralBackdropPng } from '../visual.service';
+import {
+  buildProportionalWordTimestamps,
+  buildWavBufferFromPcm,
+} from '../tts.service';
+import { sanitizeJobErrorMessage } from '../../../shared/utils/errorSanitizer';
 
 test('getStylePreset resolves aliases accurately', () => {
   assert.equal(getStylePreset('cinematic').id, 'cinematic_history');
@@ -726,4 +732,41 @@ test('auth hardening enforces 8-char password, bcrypt 12 rounds, and cookie pars
     `theme=dark; ${AUTH_COOKIE_NAME}=abc.def.ghi; empty=`,
   );
   assert.equal(parsedCookies[AUTH_COOKIE_NAME], 'abc.def.ghi');
+});
+
+test('generateProceduralBackdropPng creates a valid non-empty PNG fallback buffer', () => {
+  const png = generateProceduralBackdropPng({
+    prompt: 'Cinematic cyberpunk city neon street',
+    width: 320,
+    height: 180,
+    seed: 42,
+  });
+  assert.ok(png.length > 5000);
+  assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+});
+
+test('sanitizeJobErrorMessage strips internal tracebacks, commands, and paths', () => {
+  const rawTrace =
+    'EdgeTTS synthesis failed (hi-IN-MadhurNeural): Command failed: /home/user/apps/api/.venv/bin/python -c import asyncio Traceback (most recent call last): ConnectionTimeoutError: wss://speech.platform.bing.com/?TrustedClientToken=secret';
+  const cleaned = sanitizeJobErrorMessage(new Error(rawTrace), 'Voice synthesis failed.');
+  assert.equal(cleaned.includes('/home/'), false);
+  assert.equal(cleaned.includes('Traceback'), false);
+  assert.equal(cleaned.includes('TrustedClientToken'), false);
+
+  const rawPathErr = 'ENOENT: open /app/storage/projects/abc/audio.mp3 failed';
+  const cleanedPath = sanitizeJobErrorMessage(new Error(rawPathErr), 'Media file missing.');
+  assert.equal(cleanedPath, 'Media file missing.');
+});
+
+test('buildWavBufferFromPcm & buildProportionalWordTimestamps generate valid WAV and word timings', () => {
+  const pcm = Buffer.alloc(4800);
+  const wav = buildWavBufferFromPcm(pcm, 24000, 1, 16);
+  assert.equal(wav.subarray(0, 4).toString('ascii'), 'RIFF');
+  assert.equal(wav.subarray(8, 12).toString('ascii'), 'WAVE');
+  assert.equal(wav.length, 44 + 4800);
+
+  const words = buildProportionalWordTimestamps('Godot Open source Zero cost', 2000);
+  assert.equal(words.length, 5);
+  assert.equal(words[0]?.startMs, 0);
+  assert.equal(words[4]?.endMs, 2000);
 });

@@ -49,16 +49,23 @@ const envSchema = z.object({
   META_REDIRECT_URI: z
     .string()
     .default('http://localhost:4000/api/publish/auth/meta/callback'),
-  TTS_PROVIDER: z.enum(['edge-tts', 'elevenlabs']).default('edge-tts'),
-  VISUAL_PROVIDER: z.enum(['pollinations', 'fal']).default('pollinations'),
+  TTS_PROVIDER: z
+    .enum(['auto', 'edge-tts', 'gemini', 'openai', 'elevenlabs'])
+    .default('auto'),
+  VISUAL_PROVIDER: z
+    .enum(['auto', 'pollinations', 'fal', 'openai', 'gemini'])
+    .default('auto'),
   OPENROUTER_API_KEY: z.string().optional().default(''),
   OPENROUTER_MODEL: z.string().default('openrouter/free'),
   GEMINI_API_KEY: z.string().optional().default(''),
   GEMINI_MODEL: z.string().default('gemini-2.5-flash'),
+  GEMINI_TTS_MODEL: z.string().default('gemini-2.5-flash-preview-tts'),
   OPENAI_API_KEY: z.string().optional().default(''),
   OPENAI_MODEL: z.string().default('gpt-4o-mini'),
   ELEVENLABS_API_KEY: z.string().optional().default(''),
   FAL_KEY: z.string().optional().default(''),
+  FAL_IMAGE_MODEL: z.string().default('fal-ai/flux/schnell'),
+  POLLINATIONS_API_KEY: z.string().optional().default(''),
   R2_ACCOUNT_ID: z.string().optional().default(''),
   R2_ACCESS_KEY_ID: z.string().optional().default(''),
   R2_SECRET_ACCESS_KEY: z.string().optional().default(''),

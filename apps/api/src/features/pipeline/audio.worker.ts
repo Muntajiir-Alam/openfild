@@ -8,6 +8,7 @@ import {
   emitJobProgress,
   emitSceneUpdated,
 } from '../../shared/realtime/emitter';
+import { sanitizeJobErrorMessage } from '../../shared/utils/errorSanitizer';
 import { JobModel } from '../jobs/job.model';
 import { ProjectModel } from '../projects/project.model';
 import { SceneModel } from '../scenes/scene.model';
@@ -114,7 +115,7 @@ export function createAudioWorker(): Worker<AudioTtsJobData> {
             sceneId,
             progress: 65,
             status: 'ACTIVE',
-            message: `Polished ${polished.durationMs}ms voiceover (${polished.leadingTrimmedMs}ms dead pause trimmed)`,
+            message: `Polished ${polished.durationMs}ms voiceover via ${ttsResult.provider} (${polished.leadingTrimmedMs}ms dead pause trimmed)`,
           });
 
           // 3. Save polished MP3 via StorageService and atomically update Scene in MongoDB
@@ -168,7 +169,11 @@ export function createAudioWorker(): Worker<AudioTtsJobData> {
           await Promise.all([ttsResult.cleanup(), polished.cleanup()]);
         }
       } catch (error) {
-        const errorLog = error instanceof Error ? error.message : String(error);
+        console.error(`[AudioWorker] Job ${jobId} failed:`, error);
+        const errorLog = sanitizeJobErrorMessage(
+          error,
+          'Voice synthesis failed. Please retry.',
+        );
         const timestamp = new Date().toISOString();
 
         await JobModel.findByIdAndUpdate(jobId, {

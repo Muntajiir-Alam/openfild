@@ -3,6 +3,7 @@ import { QUEUE_NAMES } from '@studio/shared-types';
 import { env } from '../../config/env';
 import { createRedisClient } from '../../config/redis';
 import { emitJobFailed, emitJobProgress, emitPublishStatus } from '../../shared/realtime/emitter';
+import { sanitizeJobErrorMessage } from '../../shared/utils/errorSanitizer';
 import { JobModel } from '../jobs/job.model';
 import { PublishVideoJobData } from '../jobs/job.queues';
 import { ProjectModel } from '../projects/project.model';
@@ -138,7 +139,11 @@ export function createPublishWorker(): Worker<PublishVideoJobData> {
           });
         }
       } catch (error) {
-        const errorMessage = error instanceof Error ? error.message : String(error);
+        console.error(`[PublishWorker] PublishLog ${publishLogId} failed:`, error);
+        const errorMessage = sanitizeJobErrorMessage(
+          error,
+          'Publishing failed. Please verify your connected account and retry.',
+        );
         const timestamp = new Date().toISOString();
 
         await PublishLogModel.findByIdAndUpdate(publishLogId, {

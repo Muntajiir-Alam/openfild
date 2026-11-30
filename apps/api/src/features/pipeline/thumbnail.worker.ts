@@ -19,6 +19,7 @@ import {
   emitProjectThumbnailReady,
   emitProjectUpdated,
 } from '../../shared/realtime/emitter';
+import { sanitizeJobErrorMessage } from '../../shared/utils/errorSanitizer';
 import { JobModel } from '../jobs/job.model';
 import { ProjectModel } from '../projects/project.model';
 import { SceneModel } from '../scenes/scene.model';
@@ -219,7 +220,11 @@ export function createThumbnailWorker(): Worker<ThumbnailGenJobData> {
           timestamp: new Date().toISOString(),
         });
       } catch (error) {
-        const errorLog = error instanceof Error ? error.message : String(error);
+        console.error(`[ThumbnailWorker] Job ${jobId} failed:`, error);
+        const errorLog = sanitizeJobErrorMessage(
+          error,
+          'Thumbnail generation failed. Please retry.',
+        );
         const timestamp = new Date().toISOString();
 
         await JobModel.findByIdAndUpdate(jobId, {

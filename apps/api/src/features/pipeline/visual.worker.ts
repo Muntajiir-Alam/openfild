@@ -9,6 +9,7 @@ import {
   emitSceneTakeReady,
   emitSceneUpdated,
 } from '../../shared/realtime/emitter';
+import { sanitizeJobErrorMessage } from '../../shared/utils/errorSanitizer';
 import { JobModel } from '../jobs/job.model';
 import { ProjectModel } from '../projects/project.model';
 import { SceneModel } from '../scenes/scene.model';
@@ -149,11 +150,12 @@ export function createVisualWorker(): Worker<VisualGenJobData> {
           sceneId,
           progress: 65,
           status: 'ACTIVE',
-          message: `Validated ${Math.round(imageResult.buffer.length / 1024)}KB image (seed ${seed})`,
+          message: `Generated ${Math.round(imageResult.buffer.length / 1024)}KB image via ${imageResult.provider} (seed ${seed})`,
         });
 
         // 3. Save with timestamped filename to bust browser cache on regeneration
-        const storageKey = `projects/${projectId}/visuals/scene_${scene.orderIndex}_${Date.now()}_${seed % 10000}.jpg`;
+        const ext = imageResult.mimeType.includes('png') ? 'png' : 'jpg';
+        const storageKey = `projects/${projectId}/visuals/scene_${scene.orderIndex}_${Date.now()}_${seed % 10000}.${ext}`;
         const mediaUrl = await getStorageService().saveFile(
           imageResult.buffer,
           storageKey,
@@ -174,7 +176,7 @@ export function createVisualWorker(): Worker<VisualGenJobData> {
         const updateSet: Record<string, unknown> = shouldSetActive
           ? {
               mediaUrl,
-              mediaProvider: env.VISUAL_PROVIDER,
+              mediaProvider: imageResult.provider,
               mediaType: 'image',
               seed,
               status: 'MEDIA_READY',
@@ -236,7 +238,11 @@ export function createVisualWorker(): Worker<VisualGenJobData> {
           });
         }
       } catch (error) {
-        const errorLog = error instanceof Error ? error.message : String(error);
+        console.error(`[VisualWorker] Job ${jobId} failed:`, error);
+        const errorLog = sanitizeJobErrorMessage(
+          error,
+          'Visual generation failed. Please retry.',
+        );
         const timestamp = new Date().toISOString();
 
         await JobModel.findByIdAndUpdate(jobId, {

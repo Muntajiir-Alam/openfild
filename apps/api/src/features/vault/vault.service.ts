@@ -2,7 +2,7 @@ import { BrandKitDTO, CharacterDTO, IngredientDTO } from '@studio/shared-types';
 import { Types } from 'mongoose';
 import { getStorageService } from '../../config/storage';
 import { BadRequestError, NotFoundError } from '../../shared/middleware/error-handler';
-import { PollinationsProvider } from '../pipeline/visual.service';
+import { getVisualService } from '../pipeline/visual.service';
 import { BrandKitModel, toBrandKitDTO } from './brandKit.model';
 import { CharacterModel, toCharacterDTO } from './character.model';
 import { IngredientModel, toIngredientDTO } from './ingredient.model';
@@ -13,8 +13,6 @@ import {
   UpdateBrandKitBody,
   UpdateCharacterBody,
 } from './vault.schema';
-
-const pollinationsClient = new PollinationsProvider();
 
 // ─── Characters ───────────────────────────────────────────────────────────────
 
@@ -83,14 +81,14 @@ export async function generateCharacterPreview(
   }
 
   const portraitPrompt = `${doc.visualDescription}, centered character portrait headshot, clean lighting, crisp detail`;
-  const result = await pollinationsClient.generateImage({
+  const result = await getVisualService().generateSceneImage({
     prompt: portraitPrompt,
-    width: 768,
-    height: 768,
+    aspectRatio: '9:16',
     seed: doc.defaultSeed,
   });
 
-  const storageKey = `vault/characters/${id}_${Date.now()}.jpg`;
+  const ext = result.mimeType.includes('png') ? 'png' : 'jpg';
+  const storageKey = `vault/characters/${id}_${Date.now()}.${ext}`;
   const previewImageUrl = await getStorageService().saveFile(result.buffer, storageKey);
 
   doc.previewImageUrl = previewImageUrl;

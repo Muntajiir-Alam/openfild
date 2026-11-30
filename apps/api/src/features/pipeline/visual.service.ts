@@ -1,3 +1,4 @@
+import zlib from 'zlib';
 import { AspectRatio } from '@studio/shared-types';
 import { env } from '../../config/env';
 
@@ -8,14 +9,26 @@ export interface GenerateImageParams {
   seed: number;
 }
 
+export type VisualProviderName =
+  | 'fal'
+  | 'openai'
+  | 'gemini'
+  | 'pollinations'
+  | 'procedural';
+
 export interface GenerateImageResult {
   buffer: Buffer;
   mimeType: string;
+  provider: VisualProviderName;
 }
 
 export interface VisualProvider {
+  readonly name: VisualProviderName;
   generateImage(params: GenerateImageParams): Promise<GenerateImageResult>;
 }
+
+const MIN_VALID_IMAGE_BYTES = 5000;
+const REQUEST_TIMEOUT_MS = 60_000;
 
 export function getDimensionsForAspectRatio(aspectRatio: AspectRatio): {
   width: number;
@@ -27,58 +40,367 @@ export function getDimensionsForAspectRatio(aspectRatio: AspectRatio): {
   return { width: 768, height: 1344 };
 }
 
+function isUsableApiKey(key: string | undefined): key is string {
+  if (!key) return false;
+  const trimmed = key.trim();
+  if (!trimmed) return false;
+  if (trimmed.includes('your-') || trimmed.includes('placeholder')) return false;
+  return true;
+}
+
+async function fetchImageBufferFromUrl(
+  url: string,
+  timeoutMs = REQUEST_TIMEOUT_MS,
+): Promise<{ buffer: Buffer; mimeType: string }> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const response = await fetch(url, {
+      method: 'GET',
+      signal: controller.signal,
+      headers: { Accept: 'image/*' },
+    });
+
+    if (!response.ok) {
+      throw new Error(`Image download returned HTTP ${response.status}`);
+    }
+
+    const contentType = (response.headers.get('content-type') || '').toLowerCase();
+    const arrayBuffer = await response.arrayBuffer();
+    const buffer = Buffer.from(arrayBuffer);
+
+    if (buffer.length <= MIN_VALID_IMAGE_BYTES) {
+      throw new Error(`Downloaded image too small (${buffer.length} bytes)`);
+    }
+
+    return {
+      buffer,
+      mimeType: contentType.startsWith('image/')
+        ? contentType.split(';')[0]
+        : 'image/jpeg',
+    };
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+export class FalVisualProvider implements VisualProvider {
+  public readonly name = 'fal' as const;
+
+  constructor(
+    private readonly apiKey = env.FAL_KEY.trim(),
+    private readonly model = env.FAL_IMAGE_MODEL || 'fal-ai/flux/schnell',
+  ) {}
+
+  public async generateImage(params: GenerateImageParams): Promise<GenerateImageResult> {
+    if (!isUsableApiKey(this.apiKey)) {
+      throw new Error('FAL_KEY is not configured');
+    }
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+    try {
+      const response = await fetch(`https://fal.run/${this.model}`, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          Authorization: `Key ${this.apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          prompt: params.prompt.trim().slice(0, 1000),
+          image_size: { width: params.width, height: params.height },
+          num_inference_steps: 4,
+          seed: params.seed,
+          num_images: 1,
+          enable_safety_checker: false,
+          output_format: 'jpeg',
+        }),
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text().catch(() => '');
+        throw new Error(
+          `fal.ai (${this.model}) returned HTTP ${response.status}: ${errorText.slice(0, 200)}`,
+        );
+      }
+
+      const payload = (await response.json()) as {
+        images?: Array<{ url?: string; content_type?: string }>;
+      };
+      const imageUrl = payload.images?.[0]?.url;
+      if (!imageUrl) {
+        throw new Error('fal.ai returned no image URL');
+      }
+
+      if (imageUrl.startsWith('data:image/')) {
+        const [, mimePart, base64Data] =
+          imageUrl.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/) ?? [];
+        if (!base64Data) {
+          throw new Error('fal.ai returned malformed data URI');
+        }
+        const buffer = Buffer.from(base64Data, 'base64');
+        if (buffer.length <= MIN_VALID_IMAGE_BYTES) {
+          throw new Error(`fal.ai returned tiny image (${buffer.length} bytes)`);
+        }
+        return {
+          buffer,
+          mimeType: mimePart || 'image/jpeg',
+          provider: 'fal',
+        };
+      }
+
+      const downloaded = await fetchImageBufferFromUrl(imageUrl);
+      return {
+        buffer: downloaded.buffer,
+        mimeType: payload.images?.[0]?.content_type || downloaded.mimeType,
+        provider: 'fal',
+      };
+    } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') {
+        throw new Error(`fal.ai timed out after ${REQUEST_TIMEOUT_MS}ms`);
+      }
+      throw error;
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }
+}
+
+export class OpenAIVisualProvider implements VisualProvider {
+  public readonly name = 'openai' as const;
+
+  constructor(private readonly apiKey = env.OPENAI_API_KEY.trim()) {}
+
+  private resolveSize(model: string, width: number, height: number): string {
+    if (width === height) return '1024x1024';
+    if (model.startsWith('dall-e')) {
+      return width > height ? '1792x1024' : '1024x1792';
+    }
+    return width > height ? '1536x1024' : '1024x1536';
+  }
+
+  public async generateImage(params: GenerateImageParams): Promise<GenerateImageResult> {
+    if (!isUsableApiKey(this.apiKey)) {
+      throw new Error('OPENAI_API_KEY is not configured');
+    }
+
+    const models = ['gpt-image-1', 'dall-e-3'] as const;
+    let lastError: Error | null = null;
+
+    for (const model of models) {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+      try {
+        const size = this.resolveSize(model, params.width, params.height);
+        const body: Record<string, unknown> = {
+          model,
+          prompt: params.prompt.trim().slice(0, 1000),
+          n: 1,
+          size,
+        };
+        if (model === 'dall-e-3') {
+          body.response_format = 'b64_json';
+        }
+
+        const response = await fetch('https://api.openai.com/v1/images/generations', {
+          method: 'POST',
+          signal: controller.signal,
+          headers: {
+            Authorization: `Bearer ${this.apiKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(body),
+        });
+
+        if (!response.ok) {
+          const errorText = await response.text().catch(() => '');
+          throw new Error(
+            `OpenAI (${model}) returned HTTP ${response.status}: ${errorText.slice(0, 200)}`,
+          );
+        }
+
+        const payload = (await response.json()) as {
+          data?: Array<{ b64_json?: string; url?: string }>;
+        };
+        const first = payload.data?.[0];
+        if (!first) {
+          throw new Error(`OpenAI (${model}) returned empty data`);
+        }
+
+        if (first.b64_json) {
+          const buffer = Buffer.from(first.b64_json, 'base64');
+          if (buffer.length <= MIN_VALID_IMAGE_BYTES) {
+            throw new Error(`OpenAI (${model}) returned tiny payload`);
+          }
+          return {
+            buffer,
+            mimeType: 'image/png',
+            provider: 'openai',
+          };
+        }
+
+        if (first.url) {
+          const downloaded = await fetchImageBufferFromUrl(first.url);
+          return {
+            ...downloaded,
+            provider: 'openai',
+          };
+        }
+
+        throw new Error(`OpenAI (${model}) returned neither b64_json nor url`);
+      } catch (err) {
+        lastError = err instanceof Error ? err : new Error(String(err));
+      } finally {
+        clearTimeout(timeoutId);
+      }
+    }
+
+    throw lastError ?? new Error('OpenAI image generation failed');
+  }
+}
+
+export class GeminiVisualProvider implements VisualProvider {
+  public readonly name = 'gemini' as const;
+
+  constructor(private readonly apiKey = env.GEMINI_API_KEY.trim()) {}
+
+  private resolveAspectRatio(width: number, height: number): '9:16' | '16:9' | '1:1' {
+    if (width === height) return '1:1';
+    return width > height ? '16:9' : '9:16';
+  }
+
+  public async generateImage(params: GenerateImageParams): Promise<GenerateImageResult> {
+    if (!isUsableApiKey(this.apiKey)) {
+      throw new Error('GEMINI_API_KEY is not configured');
+    }
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+    try {
+      const aspectRatio = this.resolveAspectRatio(params.width, params.height);
+      const response = await fetch(
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent',
+        {
+          method: 'POST',
+          signal: controller.signal,
+          headers: {
+            'x-goog-api-key': this.apiKey,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: params.prompt.trim().slice(0, 1000) }] }],
+            generationConfig: {
+              imageConfig: { aspectRatio },
+            },
+          }),
+        },
+      );
+
+      if (!response.ok) {
+        const errorText = await response.text().catch(() => '');
+        throw new Error(
+          `Gemini image returned HTTP ${response.status}: ${errorText.slice(0, 200)}`,
+        );
+      }
+
+      const payload = (await response.json()) as {
+        candidates?: Array<{
+          content?: {
+            parts?: Array<{
+              inlineData?: { data?: string; mimeType?: string };
+            }>;
+          };
+        }>;
+      };
+
+      const parts = payload.candidates?.[0]?.content?.parts ?? [];
+      const imagePart = parts.find((part) => Boolean(part.inlineData?.data));
+      const b64 = imagePart?.inlineData?.data;
+      if (!b64) {
+        throw new Error('Gemini returned no inline image data');
+      }
+
+      const buffer = Buffer.from(b64, 'base64');
+      if (buffer.length <= MIN_VALID_IMAGE_BYTES) {
+        throw new Error(`Gemini returned tiny payload (${buffer.length} bytes)`);
+      }
+
+      return {
+        buffer,
+        mimeType: imagePart?.inlineData?.mimeType || 'image/png',
+        provider: 'gemini',
+      };
+    } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') {
+        throw new Error(`Gemini image timed out after ${REQUEST_TIMEOUT_MS}ms`);
+      }
+      throw error;
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }
+}
+
 export class PollinationsProvider implements VisualProvider {
-  private readonly timeoutMs = 60_000;
+  public readonly name = 'pollinations' as const;
+  private readonly timeoutMs = 35_000;
   private readonly maxPromptLength = 450;
 
-  private async fetchWithModel(
-    prompt: string,
-    params: GenerateImageParams,
-    model: string,
+  private async fetchEndpoint(
+    url: string,
+    label: string,
+    apiKey?: string,
   ): Promise<GenerateImageResult> {
-    const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=${params.width}&height=${params.height}&model=${model}&nologo=true&enhance=false&seed=${params.seed}`;
-
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), this.timeoutMs);
 
     try {
+      const headers: Record<string, string> = { Accept: 'image/*' };
+      if (apiKey) {
+        headers.Authorization = `Bearer ${apiKey}`;
+      }
+
       const response = await fetch(url, {
         method: 'GET',
         signal: controller.signal,
-        headers: {
-          Accept: 'image/*',
-        },
+        headers,
       });
 
       if (!response.ok) {
         throw new Error(
-          `Pollinations API (${model}) returned HTTP ${response.status} (${response.statusText})`,
+          `Pollinations API (${label}) returned HTTP ${response.status} (${response.statusText})`,
         );
       }
 
       const contentType = (response.headers.get('content-type') || '').toLowerCase();
       if (!contentType.startsWith('image/')) {
         throw new Error(
-          `Pollinations API (${model}) returned non-image content-type: '${contentType || 'unknown'}'`,
+          `Pollinations API (${label}) returned non-image content-type: '${contentType || 'unknown'}'`,
         );
       }
 
       const arrayBuffer = await response.arrayBuffer();
       const buffer = Buffer.from(arrayBuffer);
 
-      if (buffer.length <= 5000) {
+      if (buffer.length <= MIN_VALID_IMAGE_BYTES) {
         throw new Error(
-          `Pollinations API (${model}) returned suspiciously small payload (${buffer.length} bytes)`,
+          `Pollinations API (${label}) returned suspiciously small payload (${buffer.length} bytes)`,
         );
       }
 
       return {
         buffer,
         mimeType: contentType.split(';')[0] || 'image/jpeg',
+        provider: 'pollinations',
       };
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') {
-        throw new Error(`Pollinations (${model}) timed out after ${this.timeoutMs}ms`);
+        throw new Error(`Pollinations (${label}) timed out after ${this.timeoutMs}ms`);
       }
       throw error;
     } finally {
@@ -92,35 +414,233 @@ export class PollinationsProvider implements VisualProvider {
       throw new Error('Cannot generate visual with an empty prompt');
     }
 
-    try {
-      return await this.fetchWithModel(cleanPrompt, params, 'flux');
-    } catch (primaryError) {
-      console.warn(
-        `[Visual:Pollinations] flux failed, retrying with turbo fallback: ${
-          primaryError instanceof Error ? primaryError.message : String(primaryError)
-        }`,
-      );
-      return await this.fetchWithModel(cleanPrompt, params, 'turbo');
+    const encoded = encodeURIComponent(cleanPrompt);
+    const apiKey = isUsableApiKey(env.POLLINATIONS_API_KEY)
+      ? env.POLLINATIONS_API_KEY.trim()
+      : undefined;
+
+    const attempts: Array<{ url: string; label: string; key?: string }> = apiKey
+      ? [
+          {
+            url: `https://gen.pollinations.ai/image/${encoded}?width=${params.width}&height=${params.height}&model=flux&nologo=true&seed=${params.seed}`,
+            label: 'gen:flux',
+            key: apiKey,
+          },
+          {
+            url: `https://gen.pollinations.ai/image/${encoded}?width=${params.width}&height=${params.height}&model=zimage&nologo=true&seed=${params.seed}`,
+            label: 'gen:zimage',
+            key: apiKey,
+          },
+        ]
+      : [
+          {
+            url: `https://gen.pollinations.ai/image/${encoded}?width=${params.width}&height=${params.height}&model=flux&nologo=true&seed=${params.seed}`,
+            label: 'gen:flux',
+          },
+          {
+            url: `https://image.pollinations.ai/prompt/${encoded}?width=${params.width}&height=${params.height}&model=flux&nologo=true&enhance=false&seed=${params.seed}`,
+            label: 'legacy:flux',
+          },
+        ];
+
+    let lastError: Error | null = null;
+    for (const attempt of attempts) {
+      try {
+        return await this.fetchEndpoint(attempt.url, attempt.label, attempt.key);
+      } catch (err) {
+        lastError = err instanceof Error ? err : new Error(String(err));
+      }
     }
+
+    throw lastError ?? new Error('Pollinations visual generation failed');
   }
 }
 
-export class FalVisualProviderStub implements VisualProvider {
-  public async generateImage(_params: GenerateImageParams): Promise<GenerateImageResult> {
-    throw new Error(
-      'FalVisualProvider is not yet configured. Set VISUAL_PROVIDER=pollinations for zero-cost generation.',
-    );
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) {
+      c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    table[i] = c >>> 0;
   }
+  return table;
+})();
+
+function crc32(buf: Buffer): number {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    c = CRC32_TABLE[(c ^ buf[i]!) & 0xff]! ^ (c >>> 8);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function makePngChunk(type: string, data: Buffer): Buffer {
+  const len = Buffer.allocUnsafe(4);
+  len.writeUInt32BE(data.length, 0);
+  const typeBuf = Buffer.from(type, 'ascii');
+  const crcInput = Buffer.concat([typeBuf, data]);
+  const crcBuf = Buffer.allocUnsafe(4);
+  crcBuf.writeUInt32BE(crc32(crcInput), 0);
+  return Buffer.concat([len, typeBuf, data, crcBuf]);
+}
+
+function selectMoodColors(prompt: string, seed: number): {
+  top: [number, number, number];
+  bottom: [number, number, number];
+  glow: [number, number, number];
+} {
+  const lower = prompt.toLowerCase();
+  if (/cyber|neon|tech|ai|future|matrix|code/.test(lower)) {
+    return { top: [8, 18, 30], bottom: [15, 34, 46], glow: [34, 197, 94] };
+  }
+  if (/history|ancient|empire|war|battle|kingdom|warm|gold/.test(lower)) {
+    return { top: [26, 17, 11], bottom: [58, 35, 19], glow: [245, 158, 11] };
+  }
+  if (/money|finance|business|stock|wealth|billion|growth/.test(lower)) {
+    return { top: [9, 24, 16], bottom: [18, 48, 32], glow: [34, 197, 94] };
+  }
+  const hueShift = Math.abs(seed) % 3;
+  if (hueShift === 0) {
+    return { top: [12, 20, 15], bottom: [25, 44, 34], glow: [34, 197, 94] };
+  }
+  if (hueShift === 1) {
+    return { top: [14, 18, 30], bottom: [34, 42, 68], glow: [56, 189, 248] };
+  }
+  return { top: [24, 15, 28], bottom: [52, 28, 56], glow: [244, 114, 182] };
+}
+
+/**
+ * Zero-dependency atmospheric PNG generator used only as a final safety net
+ * if every configured remote AI image API fails (e.g. 402/429/offline).
+ */
+export function generateProceduralBackdropPng(params: GenerateImageParams): Buffer {
+  const { width, height, seed, prompt } = params;
+  const { top, bottom, glow } = selectMoodColors(prompt, seed);
+  const stride = 1 + width * 3;
+  const raw = Buffer.allocUnsafe(stride * height);
+
+  const glowX = 0.25 + ((Math.abs(seed) % 50) / 100);
+  const glowY = 0.28 + ((Math.abs(seed >> 4) % 44) / 100);
+
+  let rng = (seed >>> 0) || 1337;
+  for (let y = 0; y < height; y++) {
+    const rowOffset = y * stride;
+    raw[rowOffset] = 0; // PNG filter type 0
+    const ny = y / height;
+
+    for (let x = 0; x < width; x++) {
+      const nx = x / width;
+      const t = Math.min(1, Math.max(0, 0.65 * ny + 0.35 * nx));
+
+      const dx = nx - glowX;
+      const dy = (ny - glowY) * (height / width);
+      const distSq = dx * dx + dy * dy;
+      const glowFactor = Math.exp(-distSq * 3.8) * 0.42;
+
+      const edgeDist = Math.hypot(nx - 0.5, ny - 0.5);
+      const vignette = Math.max(0.55, 1 - edgeDist * 0.55);
+
+      rng = (Math.imul(rng, 1664525) + 1013904223) >>> 0;
+      const grain = ((rng >>> 24) & 7) - 3;
+
+      const r = Math.min(
+        255,
+        Math.max(
+          0,
+          Math.round(((top[0] + (bottom[0] - top[0]) * t) * (1 - glowFactor) + glow[0] * glowFactor) * vignette + grain),
+        ),
+      );
+      const g = Math.min(
+        255,
+        Math.max(
+          0,
+          Math.round(((top[1] + (bottom[1] - top[1]) * t) * (1 - glowFactor) + glow[1] * glowFactor) * vignette + grain),
+        ),
+      );
+      const b = Math.min(
+        255,
+        Math.max(
+          0,
+          Math.round(((top[2] + (bottom[2] - top[2]) * t) * (1 - glowFactor) + glow[2] * glowFactor) * vignette + grain),
+        ),
+      );
+
+      const pxOffset = rowOffset + 1 + x * 3;
+      raw[pxOffset] = r;
+      raw[pxOffset + 1] = g;
+      raw[pxOffset + 2] = b;
+    }
+  }
+
+  const ihdr = Buffer.allocUnsafe(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 2; // RGB color type
+  ihdr[10] = 0;
+  ihdr[11] = 0;
+  ihdr[12] = 0;
+
+  const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  const compressed = zlib.deflateSync(raw, { level: 3 });
+
+  return Buffer.concat([
+    signature,
+    makePngChunk('IHDR', ihdr),
+    makePngChunk('IDAT', compressed),
+    makePngChunk('IEND', Buffer.alloc(0)),
+  ]);
 }
 
 export class VisualService {
-  private readonly provider: VisualProvider;
+  private readonly providers: VisualProvider[];
 
-  constructor(providerName = env.VISUAL_PROVIDER) {
-    this.provider =
-      providerName === 'fal'
-        ? new FalVisualProviderStub()
-        : new PollinationsProvider();
+  constructor(preferredProvider = env.VISUAL_PROVIDER) {
+    const fal = isUsableApiKey(env.FAL_KEY) ? new FalVisualProvider() : null;
+    const openai = isUsableApiKey(env.OPENAI_API_KEY) ? new OpenAIVisualProvider() : null;
+    const gemini = isUsableApiKey(env.GEMINI_API_KEY) ? new GeminiVisualProvider() : null;
+    const pollinations = new PollinationsProvider();
+
+    const byName: Record<Exclude<VisualProviderName, 'procedural'>, VisualProvider | null> = {
+      fal,
+      openai,
+      gemini,
+      pollinations,
+    };
+
+    const order: Array<Exclude<VisualProviderName, 'procedural'>> = [];
+
+    if (preferredProvider !== 'auto') {
+      order.push(preferredProvider);
+    } else if (isUsableApiKey(env.POLLINATIONS_API_KEY)) {
+      order.push('pollinations');
+    }
+
+    for (const candidate of ['fal', 'openai', 'gemini', 'pollinations'] as const) {
+      if (!order.includes(candidate)) {
+        order.push(candidate);
+      }
+    }
+
+    // If Pollinations was requested without a key while keyed AI providers exist,
+    // put keyed providers ahead of anonymous Pollinations so we avoid needless 402 delays.
+    if (
+      preferredProvider === 'pollinations' &&
+      !isUsableApiKey(env.POLLINATIONS_API_KEY) &&
+      (fal || openai || gemini)
+    ) {
+      const reordered = order.filter((name) => name !== 'pollinations');
+      reordered.push('pollinations');
+      this.providers = reordered
+        .map((name) => byName[name])
+        .filter((provider): provider is VisualProvider => Boolean(provider));
+    } else {
+      this.providers = order
+        .map((name) => byName[name])
+        .filter((provider): provider is VisualProvider => Boolean(provider));
+    }
   }
 
   public async generateSceneImage(params: {
@@ -129,12 +649,39 @@ export class VisualService {
     seed: number;
   }): Promise<GenerateImageResult> {
     const { width, height } = getDimensionsForAspectRatio(params.aspectRatio);
-    return this.provider.generateImage({
+    const request: GenerateImageParams = {
       prompt: params.prompt,
       width,
       height,
       seed: params.seed,
-    });
+    };
+
+    const failures: string[] = [];
+
+    for (const provider of this.providers) {
+      try {
+        const result = await provider.generateImage(request);
+        if (failures.length > 0) {
+          console.info(
+            `[VisualService] Succeeded with ${provider.name} after fallback from: ${failures.join(' | ')}`,
+          );
+        }
+        return result;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        failures.push(`${provider.name}: ${msg}`);
+        console.warn(`[VisualService] Provider '${provider.name}' failed: ${msg}`);
+      }
+    }
+
+    console.warn(
+      `[VisualService] All remote visual providers failed (${failures.join(' | ')}). Generating local procedural backdrop fallback.`,
+    );
+    return {
+      buffer: generateProceduralBackdropPng(request),
+      mimeType: 'image/png',
+      provider: 'procedural',
+    };
   }
 }
 

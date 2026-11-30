@@ -28,6 +28,7 @@ import {
   emitJobProgress,
   emitProjectUpdated,
 } from '../../shared/realtime/emitter';
+import { sanitizeJobErrorMessage } from '../../shared/utils/errorSanitizer';
 import { JobModel } from '../jobs/job.model';
 import { ProjectModel } from '../projects/project.model';
 import { triggerProjectThumbnailGeneration } from '../projects/project.service';
@@ -387,7 +388,11 @@ export function createRenderWorker(): Worker<RenderVideoJobData> {
           stage: 'RENDER',
         });
       } catch (error) {
-        const errorLog = error instanceof Error ? error.message : String(error);
+        console.error(`[RenderWorker] Job ${jobId} failed:`, error);
+        const errorLog = sanitizeJobErrorMessage(
+          error,
+          'Video render failed. Please retry.',
+        );
         const timestamp = new Date().toISOString();
 
         await JobModel.findByIdAndUpdate(jobId, {

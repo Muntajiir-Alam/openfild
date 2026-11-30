@@ -8,7 +8,8 @@
     "start": "node dist/server.js",
     "start:worker": "node dist/worker.js",
     "dev": "tsx watch src/server.ts",
-    "dev:worker": "tsx watch src/worker.ts"
+    "dev:worker": "tsx watch src/worker.ts",
+    "db:reset": "tsx src/scripts/resetDatabases.ts"
   },
   "dependencies": {
     "@remotion/bundler": "4.0.242",

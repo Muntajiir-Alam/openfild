@@ -14,7 +14,8 @@
     "dev:worker": "npm run build -w @studio/shared-types && npm run build -w @studio/video-engine && npm run dev:worker -w @studio/api",
     "dev:web": "npm run build -w @studio/shared-types && npm run dev -w @studio/web",
     "test": "npx tsx --test apps/api/src/features/pipeline/__tests__/pipeline.test.ts",
-    "typecheck": "npm run typecheck -w @studio/shared-types && npm run typecheck -w @studio/video-engine && npm run typecheck -w @studio/api && npm run typecheck -w @studio/web"
+    "typecheck": "npm run typecheck -w @studio/shared-types && npm run typecheck -w @studio/video-engine && npm run typecheck -w @studio/api && npm run typecheck -w @studio/web",
+    "db:reset": "npm run db:reset -w @studio/api"
   },
   "engines": {
     "node": ">=20.0.0",
