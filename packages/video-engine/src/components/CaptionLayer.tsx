@@ -153,7 +153,9 @@ export const CaptionLayer: React.FC<CaptionLayerProps> = ({
                 preset.defaultHighlightColor ||
                 captionStyle.highlightColor;
           const resolvedPrimary =
-            brandKitCaptionTheme?.primaryColor || preset.restingColor;
+            captionStyle.primaryColor ||
+            brandKitCaptionTheme?.primaryColor ||
+            preset.restingColor;
           const resolvedStroke =
             preset.strokeWidth > 0
               ? brandKitCaptionTheme?.strokeColor || preset.strokeColor

@@ -10,7 +10,11 @@ import {
 } from '@studio/shared-types';
 import { getCorsOrigins } from '../../config/env';
 import { createRedisClient } from '../../config/redis';
-import { verifyAuthToken } from '../../features/auth/auth.service';
+import {
+  AUTH_COOKIE_NAME,
+  parseCookieHeader,
+  verifyAuthToken,
+} from '../../features/auth/auth.service';
 import { ProjectModel } from '../../features/projects/project.model';
 
 export type TypedSocketServer = SocketIOServer<
@@ -38,6 +42,12 @@ export function initSocketServer(httpServer: HttpServer): TypedSocketServer {
   });
 
   io.use((socket, next) => {
+    const cookies = parseCookieHeader(
+      typeof socket.handshake.headers?.cookie === 'string'
+        ? socket.handshake.headers.cookie
+        : undefined,
+    );
+    const cookieToken = cookies[AUTH_COOKIE_NAME]?.trim() ?? '';
     const authToken =
       typeof socket.handshake.auth?.token === 'string'
         ? socket.handshake.auth.token.trim()
@@ -49,9 +59,15 @@ export function initSocketServer(httpServer: HttpServer): TypedSocketServer {
     const bearerToken = headerAuth.toLowerCase().startsWith('bearer ')
       ? headerAuth.slice(7).trim()
       : '';
-    const token = authToken || bearerToken;
+
+    const token = cookieToken || authToken || bearerToken;
     const payload = token ? verifyAuthToken(token) : null;
-    socket.data.userId = payload?.sub ?? null;
+    if (!payload?.sub || !Types.ObjectId.isValid(payload.sub)) {
+      next(new Error('UNAUTHORIZED'));
+      return;
+    }
+
+    socket.data.userId = payload.sub;
     next();
   });
 

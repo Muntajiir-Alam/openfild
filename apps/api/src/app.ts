@@ -1,3 +1,4 @@
+import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import express, { Express } from 'express';
 import fs from 'fs';
@@ -20,6 +21,7 @@ import { createRateLimiter, optionalApiKeyAuth } from './shared/middleware/secur
 export function createApp(): Express {
   const app = express();
 
+  app.set('trust proxy', 1);
   app.use(
     helmet({
       crossOriginResourcePolicy: { policy: 'cross-origin' },
@@ -31,6 +33,7 @@ export function createApp(): Express {
       credentials: true,
     }),
   );
+  app.use(cookieParser());
   app.use(express.json({ limit: '2mb' }));
 
   const storageRoot = getLocalStorageRootDir();

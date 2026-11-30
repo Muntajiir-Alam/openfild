@@ -431,6 +431,12 @@ export async function updateProjectAudioSettings(
   if (input.bgmVolume !== undefined) {
     updates.bgmVolume = input.bgmVolume;
   }
+  if (input.audioConfig?.autoTrimSilence !== undefined) {
+    updates['audioConfig.autoTrimSilence'] = input.audioConfig.autoTrimSilence;
+  }
+  if (input.audioConfig?.studioVoiceEq !== undefined) {
+    updates['audioConfig.studioVoiceEq'] = input.audioConfig.studioVoiceEq;
+  }
 
   const updated = await ProjectModel.findOneAndUpdate(
     buildProjectOwnershipQuery(projectId, userId),

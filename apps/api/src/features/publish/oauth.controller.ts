@@ -6,19 +6,12 @@ import { AppError, BadRequestError, NotFoundError } from '../../shared/middlewar
 import { encrypt } from '../../shared/tokenCrypto';
 import { sendSuccess } from '../../shared/utils/http';
 import { AuthenticatedRequest, requireAuthUserId } from '../auth/auth.middleware';
-import { signOAuthState, verifyAuthToken, verifyOAuthState } from '../auth/auth.service';
+import { signOAuthState, verifyOAuthState } from '../auth/auth.service';
 import { SocialAccountModel, toSocialAccountDTO } from './socialAccount.model';
 
 function resolveOAuthUserId(req: AuthenticatedRequest): string {
   if (req.authUser?.id) {
     return req.authUser.id;
-  }
-  const queryToken = typeof req.query.token === 'string' ? req.query.token.trim() : '';
-  if (queryToken) {
-    const payload = verifyAuthToken(queryToken);
-    if (payload?.sub) {
-      return payload.sub;
-    }
   }
   throw new AppError('Authentication required to connect social accounts', 401, 'UNAUTHORIZED');
 }

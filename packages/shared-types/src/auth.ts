@@ -10,7 +10,6 @@ export interface AuthUserDTO {
 }
 
 export interface AuthResponseDTO {
-  token: string;
   user: AuthUserDTO;
 }
 

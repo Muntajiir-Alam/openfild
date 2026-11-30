@@ -4,6 +4,7 @@ FROM node:22-alpine AS base
 WORKDIR /app
 
 FROM base AS deps
+RUN apk add --no-cache python3 make g++
 COPY package.json ./
 COPY packages/shared-types/package.json ./packages/shared-types/
 COPY packages/video-engine/package.json ./packages/video-engine/

@@ -65,10 +65,34 @@ function describeActionTarget(
     if (action.type === 'SET_CLIP_KEYFRAMES') {
       return `${action.keyframes.length} Keyframes (${sceneLabel})`;
     }
+    if (action.type === 'SET_SPLIT_LAYOUT') {
+      return `${action.layoutMode} (${sceneLabel})`;
+    }
+    if (action.type === 'ADD_WIDGET') {
+      return `${action.widgetType} (${sceneLabel})`;
+    }
+    if (action.type === 'SET_SCENE_TRANSITION') {
+      return `TRANSITION: ${action.transitionType} (${sceneLabel})`;
+    }
+    if (action.type === 'ADD_FOREGROUND_CUTOUT') {
+      return `2.5D CUTOUT (${sceneLabel})`;
+    }
     return `${action.type} · ${sceneLabel}`;
   }
   if (action.type === 'SET_CAPTION_TEMPLATE') {
     return `TEMPLATE: ${action.templateId} (Global)`;
+  }
+  if (action.type === 'ADD_WIDGET') {
+    return `WIDGET: ${action.widgetType}`;
+  }
+  if (action.type === 'APPLY_VIBE') {
+    return `VIBE: ${action.vibeId}`;
+  }
+  if (action.type === 'APPLY_PALETTE') {
+    return `PALETTE: ${action.primaryAccent}`;
+  }
+  if (action.type === 'SYNC_CUTS_TO_BEATS') {
+    return 'BEAT SYNC: Snap Unlocked Cuts';
   }
   return action.type;
 }

@@ -3,12 +3,22 @@ import {
   AgentEditPlanSchema,
   AgentEditResponse,
   AgentMacroId,
+  AnimatedCounterPropsSchema,
   CAMERA_MOTIONS,
   CAPTION_POSITIONS,
   CAPTION_TEMPLATE_IDS,
+  LAYOUT_MODES,
+  NewspaperHighlightPropsSchema,
   ProjectDTO,
   SFX_TYPES,
+  SocialNewsPopupPropsSchema,
+  TimelineAction,
   TimelineState,
+  CLIP_TRANSITIONS,
+  CUTOUT_POSITIONS,
+  VIBE_IDS,
+  WIDGET_POSITIONS,
+  WIDGET_TYPES,
 } from '@studio/shared-types';
 import { Types } from 'mongoose';
 import { NotFoundError } from '../../shared/middleware/error-handler';
@@ -89,13 +99,17 @@ function isExplicitLockOverride(
 }
 
 function buildAgentEditSystemPrompt(timeline: TimelineState): string {
+  const fps = timeline.fps || 30;
   const sceneSummary = timeline.visualTrack.map((clip, idx) => {
-    const durationSec = (clip.durationInFrames / (timeline.fps || 30)).toFixed(2);
+    const durationSec = (clip.durationInFrames / fps).toFixed(2);
     const captionSeg = timeline.captionTrack.segments.find((s) => s.sceneId === clip.sceneId);
     return {
       sceneNumber: idx + 1,
       sceneId: clip.sceneId,
+      startFrame: clip.startFrame,
+      durationInFrames: clip.durationInFrames,
       durationSec: Number(durationSec),
+      layoutMode: clip.layoutMode ?? 'full',
       cameraMotion: clip.cameraMotion,
       transition: clip.transition,
       isLocked: Boolean(clip.isLocked || captionSeg?.isLocked),
@@ -115,11 +129,12 @@ function buildAgentEditSystemPrompt(timeline: TimelineState): string {
 Translate the user's natural-language video editing request into a precise JSON plan of atomic timeline actions.
 
 CURRENT TIMELINE STATE:
-- FPS: ${timeline.fps}
+- FPS: ${fps}
 - Aspect Ratio: ${timeline.aspectRatio}
 - Caption Style: ${JSON.stringify(timeline.captionTrack.style)}
 - BGM Track: ${JSON.stringify(timeline.bgmTrack)}
 - Existing SFX Count: ${timeline.sfxTrack.length}
+- Existing Widgets Count: ${timeline.widgetTrack?.length ?? 0}
 - Scenes (ordered 1..N):
 ${JSON.stringify(sceneSummary, null, 2)}
 
@@ -143,7 +158,21 @@ SUPPORTED ACTION TYPES (return ONLY actions matching these exact schemas):
 8. { "type": "UPDATE_VISUAL_EFFECTS", "filmGrain"?: boolean, "vignette"?: boolean }
 9. { "type": "SET_CAPTION_TEMPLATE", "templateId": "${CAPTION_TEMPLATE_IDS.join(' | ')}", "sceneId"?: "<optional exact sceneId for per-scene override>" }
 10. { "type": "SET_CLIP_KEYFRAMES", "sceneId": "<exact sceneId>", "keyframes": [{ "frameOffset": <int >= 0>, "scale": <0.2..4>, "x": <-100..100>, "y": <-100..100>, "opacity": <0..1> }] }
-    - Convert timing like "at 1.5s" into frameOffset = Math.round(1.5 * ${timeline.fps}). Provide at least 2 keyframes (e.g. start at frameOffset 0 with scale 1.0 and target frameOffset with scale 1.25).
+    - Convert timing like "at 1.5s" into frameOffset = Math.round(1.5 * ${fps}). Provide at least 2 keyframes (e.g. start at frameOffset 0 with scale 1.0 and target frameOffset with scale 1.25).
+11. { "type": "ADD_WIDGET", "widgetType": "${WIDGET_TYPES.join(' | ')}", "sceneId"?: "<exact sceneId if targeting a scene>", "startFrame"?: <int >= 0>, "durationInFrames": <int 30..1800, default ~90 for 3s>, "position"?: "${WIDGET_POSITIONS.join(' | ')}", "props": <widget-specific object> }
+    - Props for "ANIMATED_COUNTER": { "startValue": number, "endValue": number, "prefix"?: string, "suffix"?: string, "label": string, "accentColor": "#22C55E" }
+    - Props for "NEWSPAPER_HIGHLIGHT": { "headline": string, "highlightedPhrase": string, "sourceName"?: string, "highlightColor": "#FACC15" }
+    - Props for "SOCIAL_NEWS_POPUP": { "variant": "tweet" | "breaking_news" | "fact_card", "title": string, "body": string, "handle"?: string, "accentColor": "#22C55E" }
+12. { "type": "SET_SPLIT_LAYOUT", "sceneId": "<exact sceneId>", "layoutMode": "${LAYOUT_MODES.join(' | ')}", "secondaryMediaUrl"?: "<optional url or null>", "splitLabels"?: ["<Top/Left label>", "<Bottom/Right label>"] }
+    - Tip: "top-bottom split" -> "split_vertical"; "left-right split" -> "split_horizontal"; "full screen" -> "full".
+13. { "type": "APPLY_VIBE", "vibeId": "${VIBE_IDS.join(' | ')}" }
+    - Applies a cohesive studio color grade, overlay, caption template, BGM mood, and unlocked scene pacing.
+14. { "type": "APPLY_PALETTE", "primaryAccent": "<hex>", "darkTone": "<hex>", "lightTone": "<hex>", "sourceLabel"?: "<string>" }
+15. { "type": "SYNC_CUTS_TO_BEATS", "toleranceFrames"?: <int 1..45> }
+    - Snaps unlocked scene transition boundaries onto detected BGM beat markers.
+16. { "type": "SET_SCENE_TRANSITION", "sceneId": "<exact sceneId>", "transitionType": "${CLIP_TRANSITIONS.join(' | ')}" }
+    - Use "paper_tear", "ink_splash", "whip_pan", "fade", "crossfade", "slide", or "glitch".
+17. { "type": "ADD_FOREGROUND_CUTOUT", "sceneId": "<exact sceneId>", "imageUrl": "<png url>", "depthSpeed"?: <1.2..1.8>, "position"?: "${CUTOUT_POSITIONS.join(' | ')}", "scale"?: <0.4..1.6> }
 
 STRICT OUTPUT JSON SHAPE:
 {
@@ -202,21 +231,63 @@ export async function runAgentTimelineEdit(params: {
     }),
   );
 
-  const sanitizedActions = plan.actions.filter((action) => {
+  const sceneStartById = new Map(
+    currentTimeline.visualTrack.map((c) => [c.sceneId, c.startFrame]),
+  );
+
+  const sanitizedActions: TimelineAction[] = [];
+  for (const action of plan.actions) {
     if ('sceneId' in action && action.sceneId) {
-      if (!validSceneIds.has(action.sceneId)) return false;
+      if (!validSceneIds.has(action.sceneId)) continue;
       const meta = sceneMetaById.get(action.sceneId);
-      if (!meta) return false;
+      if (!meta) continue;
       const isCaptionAction = action.type === 'SET_CAPTION_TEMPLATE';
       const locked = isCaptionAction
         ? meta.captionLocked || meta.visualLocked
         : meta.visualLocked;
       if (locked && !isExplicitLockOverride(instruction, meta.sceneNumber, action.sceneId)) {
-        return false;
+        continue;
       }
     }
-    return true;
-  });
+
+    if (action.type === 'ADD_WIDGET') {
+      const resolvedStartFrame =
+        action.startFrame ??
+        (action.sceneId ? (sceneStartById.get(action.sceneId) ?? 0) : 0);
+
+      if (action.widgetType === 'ANIMATED_COUNTER') {
+        const parsed = AnimatedCounterPropsSchema.safeParse(action.props);
+        if (!parsed.success) continue;
+        sanitizedActions.push({
+          ...action,
+          startFrame: resolvedStartFrame,
+          position: action.position ?? 'center',
+          props: parsed.data,
+        });
+      } else if (action.widgetType === 'NEWSPAPER_HIGHLIGHT') {
+        const parsed = NewspaperHighlightPropsSchema.safeParse(action.props);
+        if (!parsed.success) continue;
+        sanitizedActions.push({
+          ...action,
+          startFrame: resolvedStartFrame,
+          position: action.position ?? 'center',
+          props: parsed.data,
+        });
+      } else if (action.widgetType === 'SOCIAL_NEWS_POPUP') {
+        const parsed = SocialNewsPopupPropsSchema.safeParse(action.props);
+        if (!parsed.success) continue;
+        sanitizedActions.push({
+          ...action,
+          startFrame: resolvedStartFrame,
+          position: action.position ?? 'top',
+          props: parsed.data,
+        });
+      }
+      continue;
+    }
+
+    sanitizedActions.push(action);
+  }
 
   if (sanitizedActions.length === 0) {
     throw new Error(

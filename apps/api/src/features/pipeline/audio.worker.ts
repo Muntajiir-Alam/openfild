@@ -12,6 +12,7 @@ import { JobModel } from '../jobs/job.model';
 import { ProjectModel } from '../projects/project.model';
 import { SceneModel } from '../scenes/scene.model';
 import { AudioTtsJobData } from './queues';
+import { polishVoiceoverAudio } from './audioPolish.service';
 import { enqueueOrchestratorEvent } from './orchestrator.service';
 import { getTTSService } from './tts.service';
 
@@ -90,11 +91,19 @@ export function createAudioWorker(): Worker<AudioTtsJobData> {
           message: `Synthesizing audio for Scene #${scene.orderIndex} (${project.voiceId})`,
         });
 
-        // 2. Call Edge-TTS service -> emit 65%
+        // 2. Call Edge-TTS service -> apply FFmpeg Smart Silence Trim & Studio Voice EQ -> emit 65%
         const ttsResult = await getTTSService().synthesizeSpeech({
           text: scene.narrationText,
           voiceId: project.voiceId,
           rate: project.voiceSpeed || '+5%',
+        });
+
+        const polished = await polishVoiceoverAudio({
+          inputFilePath: ttsResult.tempFilePath,
+          rawDurationMs: ttsResult.durationMs,
+          wordTimestamps: ttsResult.wordTimestamps,
+          autoTrimSilence: project.audioConfig?.autoTrimSilence ?? true,
+          studioVoiceEq: project.audioConfig?.studioVoiceEq ?? true,
         });
 
         try {
@@ -105,13 +114,13 @@ export function createAudioWorker(): Worker<AudioTtsJobData> {
             sceneId,
             progress: 65,
             status: 'ACTIVE',
-            message: `Generated ${ttsResult.durationMs}ms voiceover with ${ttsResult.wordTimestamps.length} word timestamps`,
+            message: `Polished ${polished.durationMs}ms voiceover (${polished.leadingTrimmedMs}ms dead pause trimmed)`,
           });
 
-          // 3. Save MP3 via StorageService and atomically update Scene in MongoDB
+          // 3. Save polished MP3 via StorageService and atomically update Scene in MongoDB
           const storageKey = `projects/${projectId}/audio/scene_${scene.orderIndex}.mp3`;
           const basePublicUrl = await getStorageService().saveFile(
-            ttsResult.tempFilePath,
+            polished.filePath,
             storageKey,
           );
           const audioUrl = `${basePublicUrl}?v=${Date.now()}`;
@@ -121,8 +130,8 @@ export function createAudioWorker(): Worker<AudioTtsJobData> {
             {
               $set: {
                 audioUrl,
-                wordTimestamps: ttsResult.wordTimestamps,
-                durationMs: ttsResult.durationMs,
+                wordTimestamps: polished.wordTimestamps,
+                durationMs: polished.durationMs,
                 status: 'AUDIO_READY',
               },
             },
@@ -156,7 +165,7 @@ export function createAudioWorker(): Worker<AudioTtsJobData> {
             sceneId,
           });
         } finally {
-          await ttsResult.cleanup();
+          await Promise.all([ttsResult.cleanup(), polished.cleanup()]);
         }
       } catch (error) {
         const errorLog = error instanceof Error ? error.message : String(error);

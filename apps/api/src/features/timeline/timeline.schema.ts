@@ -5,9 +5,14 @@ import {
   CAPTION_POSITIONS,
   CAPTION_TEMPLATE_IDS,
   CLIP_TRANSITIONS,
+  CUTOUT_POSITIONS,
   ClipKeyframeSchema,
+  LAYOUT_MODES,
   MEDIA_TYPES,
   SFX_TYPES,
+  VIBE_IDS,
+  VIBE_OVERLAYS,
+  WidgetClipSchema,
 } from '@studio/shared-types';
 import { z } from 'zod';
 
@@ -35,6 +40,18 @@ export const timelineStateSchema = z.object({
       durationInFrames: z.number().int().positive(),
       mediaUrl: z.string().nullable(),
       mediaType: z.enum(MEDIA_TYPES).optional(),
+      layoutMode: z.enum(LAYOUT_MODES).optional(),
+      secondaryMediaUrl: z.string().nullable().optional(),
+      splitLabels: z.tuple([z.string().max(40), z.string().max(40)]).optional(),
+      foregroundCutout: z
+        .object({
+          imageUrl: z.string().min(1),
+          depthSpeed: z.number().min(1.0).max(2.2),
+          position: z.enum(CUTOUT_POSITIONS),
+          scale: z.number().min(0.3).max(2.0),
+        })
+        .nullable()
+        .optional(),
       cameraMotion: z.enum(CAMERA_MOTIONS),
       transition: z.enum(CLIP_TRANSITIONS),
       visualPrompt: z.string().optional(),
@@ -70,12 +87,14 @@ export const timelineStateSchema = z.object({
     ),
     style: z.object({
       font: z.string().min(1),
+      primaryColor: z.string().min(3).optional(),
       highlightColor: z.string().min(3),
       position: z.enum(CAPTION_POSITIONS),
       wordsPerChunk: z.number().int().min(1).max(7),
       captionTemplate: z.enum(CAPTION_TEMPLATE_IDS).nullable().optional(),
     }),
   }),
+  widgetTrack: z.array(WidgetClipSchema).optional(),
   sfxTrack: z.array(
     z.object({
       id: z.string().min(1),
@@ -91,6 +110,7 @@ export const timelineStateSchema = z.object({
     url: z.string().nullable(),
     volume: z.number().min(0).max(1),
     fadeOutFrames: z.number().int().nonnegative(),
+    beatFrames: z.array(z.number().int().nonnegative()).optional(),
   }),
   trackControls: z.object({
     captions: trackControlSchema,
@@ -98,6 +118,7 @@ export const timelineStateSchema = z.object({
     voiceover: trackControlSchema,
     sfx: trackControlSchema,
     bgm: trackControlSchema,
+    widgets: trackControlSchema.optional(),
   }),
   visualEffects: z
     .object({
@@ -105,6 +126,27 @@ export const timelineStateSchema = z.object({
       vignette: z.boolean(),
     })
     .optional(),
+  projectVibe: z
+    .object({
+      vibeId: z.enum(VIBE_IDS).nullable().optional(),
+      cssFilter: z.string(),
+      vignetteIntensity: z.number().min(0).max(1),
+      vignetteColor: z.string().optional(),
+      overlay: z.enum(VIBE_OVERLAYS),
+      accentColor: z.string().optional(),
+      primaryTextColor: z.string().optional(),
+    })
+    .optional(),
+  paletteLock: z
+    .object({
+      primaryAccent: z.string().min(3).max(40),
+      darkTone: z.string().min(3).max(40),
+      lightTone: z.string().min(3).max(40),
+      sourceLabel: z.string().max(120).optional(),
+    })
+    .nullable()
+    .optional(),
+  magneticMode: z.boolean().optional(),
 });
 
 export const agentEditBodySchema = z

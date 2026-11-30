@@ -83,7 +83,12 @@ if (!parsed.success) {
 export const env = parsed.data;
 
 export function getCorsOrigins(): string[] {
-  return env.CORS_ORIGIN.split(',')
-    .map((origin) => origin.trim())
+  const configured = env.CORS_ORIGIN.split(',')
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
     .filter(Boolean);
+  const frontendOrigin = env.FRONTEND_URL.trim().replace(/\/+$/, '');
+  if (frontendOrigin && !configured.includes(frontendOrigin)) {
+    configured.unshift(frontendOrigin);
+  }
+  return configured;
 }

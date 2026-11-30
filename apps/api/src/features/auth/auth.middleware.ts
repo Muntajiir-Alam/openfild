@@ -1,7 +1,12 @@
 import { AuthUserDTO } from '@studio/shared-types';
 import { NextFunction, Request, Response } from 'express';
 import { AppError } from '../../shared/middleware/error-handler';
-import { getCurrentUser, verifyAuthToken } from './auth.service';
+import {
+  AUTH_COOKIE_NAME,
+  getCurrentUser,
+  parseCookieHeader,
+  verifyAuthToken,
+} from './auth.service';
 
 export interface AuthenticatedRequest extends Request {
   authUser?: AuthUserDTO;
@@ -22,12 +27,28 @@ export function extractBearerToken(req: Request): string {
   return authHeader.slice(7).trim();
 }
 
+export function extractAuthToken(req: Request): string {
+  const parsedCookies = req.cookies as Record<string, unknown> | undefined;
+  const cookieToken = parsedCookies?.[AUTH_COOKIE_NAME];
+  if (typeof cookieToken === 'string' && cookieToken.trim()) {
+    return cookieToken.trim();
+  }
+
+  const rawCookies = parseCookieHeader(req.header('cookie'));
+  const headerCookieToken = rawCookies[AUTH_COOKIE_NAME];
+  if (headerCookieToken && headerCookieToken.trim()) {
+    return headerCookieToken.trim();
+  }
+
+  return extractBearerToken(req);
+}
+
 export async function requireAuth(
   req: AuthenticatedRequest,
   res: Response,
   next: NextFunction,
 ): Promise<void> {
-  const token = extractBearerToken(req);
+  const token = extractAuthToken(req);
   if (!token) {
     res.status(401).json({
       success: false,
@@ -70,7 +91,7 @@ export async function optionalAuth(
   _res: Response,
   next: NextFunction,
 ): Promise<void> {
-  const token = extractBearerToken(req);
+  const token = extractAuthToken(req);
   if (!token) {
     next();
     return;

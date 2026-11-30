@@ -1,13 +1,23 @@
 import { Job as BullJob, Worker } from 'bullmq';
 import {
   AutoPilotMacroId,
+  AnimatedCounterWidgetProps,
+  NewspaperHighlightWidgetProps,
   ProjectDTO,
   QUEUE_NAMES,
+  SocialNewsPopupWidgetProps,
   TimelineAction,
   TimelineState,
+  WidgetClip,
   WordTimestamp,
 } from '@studio/shared-types';
-import { DEFAULT_CAPTION_STYLE, VIDEO_FPS } from '@studio/video-engine';
+import {
+  DEFAULT_CAPTION_STYLE,
+  VIDEO_FPS,
+  getVibePreset,
+  resolveProjectVibeConfig,
+  snapUnlockedCutsToBeats,
+} from '@studio/video-engine';
 import { Types } from 'mongoose';
 import { createRedisClient, getSharedRedisClient } from '../../config/redis';
 import { NotFoundError } from '../../shared/middleware/error-handler';
@@ -103,6 +113,7 @@ function recalculateServerTimelineLayout(timeline: TimelineState): TimelineState
       ...timeline.captionTrack,
       segments,
     },
+    widgetTrack: timeline.widgetTrack ?? [],
     totalDurationInFrames: Math.max(cursor, fps),
   };
 }
@@ -164,6 +175,7 @@ export function buildServerTimelineFromScenes(
       segments,
       style: project.timeline?.captionTrack?.style ?? DEFAULT_CAPTION_STYLE,
     },
+    widgetTrack: project.timeline?.widgetTrack ?? [],
     sfxTrack: project.timeline?.sfxTrack ?? [],
     bgmTrack: project.timeline?.bgmTrack ?? {
       url: project.bgmUrl,
@@ -176,6 +188,7 @@ export function buildServerTimelineFromScenes(
       voiceover: { muted: false, locked: false },
       sfx: { muted: false, locked: false },
       bgm: { muted: false, locked: false },
+      widgets: { muted: false, locked: false },
     },
     visualEffects: project.timeline?.visualEffects ?? {
       filmGrain: false,
@@ -273,6 +286,178 @@ export function applyTimelineActionsServer(
         next.visualTrack = next.visualTrack.map((v) =>
           v.sceneId === act.sceneId && !v.isLocked
             ? { ...v, keyframes: act.keyframes }
+            : v,
+        );
+        break;
+      }
+      case 'SET_SPLIT_LAYOUT': {
+        next.visualTrack = next.visualTrack.map((v) =>
+          v.sceneId === act.sceneId && !v.isLocked
+            ? {
+                ...v,
+                layoutMode: act.layoutMode,
+                ...(act.secondaryMediaUrl !== undefined
+                  ? { secondaryMediaUrl: act.secondaryMediaUrl }
+                  : {}),
+                ...(act.splitLabels !== undefined
+                  ? { splitLabels: act.splitLabels }
+                  : {}),
+              }
+            : v,
+        );
+        break;
+      }
+      case 'ADD_WIDGET': {
+        const sceneClip = act.sceneId
+          ? next.visualTrack.find((v) => v.sceneId === act.sceneId)
+          : undefined;
+        const startFrame = Math.max(0, act.startFrame ?? sceneClip?.startFrame ?? 0);
+        const widgetId = `w_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        const position = act.position ?? (act.widgetType === 'SOCIAL_NEWS_POPUP' ? 'top' : 'center');
+        const list = next.widgetTrack ?? [];
+        if (act.widgetType === 'ANIMATED_COUNTER') {
+          list.push({
+            id: widgetId,
+            type: 'ANIMATED_COUNTER',
+            startFrame,
+            durationInFrames: act.durationInFrames,
+            position,
+            sceneId: act.sceneId,
+            props: act.props as AnimatedCounterWidgetProps,
+          } satisfies WidgetClip);
+        } else if (act.widgetType === 'NEWSPAPER_HIGHLIGHT') {
+          list.push({
+            id: widgetId,
+            type: 'NEWSPAPER_HIGHLIGHT',
+            startFrame,
+            durationInFrames: act.durationInFrames,
+            position,
+            sceneId: act.sceneId,
+            props: act.props as NewspaperHighlightWidgetProps,
+          } satisfies WidgetClip);
+        } else {
+          list.push({
+            id: widgetId,
+            type: 'SOCIAL_NEWS_POPUP',
+            startFrame,
+            durationInFrames: act.durationInFrames,
+            position,
+            sceneId: act.sceneId,
+            props: act.props as SocialNewsPopupWidgetProps,
+          } satisfies WidgetClip);
+        }
+        next.widgetTrack = list;
+        break;
+      }
+      case 'APPLY_VIBE': {
+        const preset = getVibePreset(act.vibeId);
+        next.projectVibe = resolveProjectVibeConfig(act.vibeId);
+        next.visualEffects = {
+          filmGrain: preset.overlay === 'film_grain',
+          vignette: preset.vignetteIntensity > 0,
+        };
+        next.captionTrack.style = {
+          ...next.captionTrack.style,
+          captionTemplate: preset.captionTemplate,
+          font: preset.captionFont,
+          highlightColor: preset.highlightColor,
+          primaryColor: preset.primaryTextColor,
+        };
+        next.bgmTrack = {
+          ...next.bgmTrack,
+          url: preset.bgmUrl,
+          volume: preset.bgmVolume,
+        };
+        next.visualTrack = next.visualTrack.map((v) =>
+          v.isLocked
+            ? v
+            : {
+                ...v,
+                cameraMotion: preset.cameraMotion,
+                transition: preset.transition,
+              },
+        );
+        if (preset.sfxPattern && preset.sfxPattern.length > 0) {
+          next.visualTrack.forEach((v, idx) => {
+            if (v.isLocked || idx === 0) return;
+            const sfxType = preset.sfxPattern![(idx - 1) % preset.sfxPattern!.length]!;
+            next.sfxTrack.push({
+              id: `sfx_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 5)}`,
+              sceneId: v.sceneId,
+              frame: Math.max(0, v.startFrame - 4),
+              sfxType,
+              volume: 0.65,
+            });
+          });
+        }
+        break;
+      }
+      case 'APPLY_PALETTE': {
+        next.paletteLock = {
+          primaryAccent: act.primaryAccent,
+          darkTone: act.darkTone,
+          lightTone: act.lightTone,
+          sourceLabel: act.sourceLabel,
+        };
+        next.captionTrack.style = {
+          ...next.captionTrack.style,
+          highlightColor: act.primaryAccent,
+          primaryColor: act.lightTone,
+        };
+        next.projectVibe = {
+          cssFilter: next.projectVibe?.cssFilter ?? '',
+          vignetteIntensity: Math.max(next.projectVibe?.vignetteIntensity ?? 0.35, 0.35),
+          overlay: next.projectVibe?.overlay ?? 'none',
+          vibeId: next.projectVibe?.vibeId ?? null,
+          vignetteColor: act.darkTone,
+          accentColor: act.primaryAccent,
+          primaryTextColor: act.lightTone,
+        };
+        next.widgetTrack = (next.widgetTrack ?? []).map((w) => {
+          if (w.isLocked) return w;
+          if (w.type === 'NEWSPAPER_HIGHLIGHT') {
+            return {
+              ...w,
+              props: { ...w.props, highlightColor: act.primaryAccent },
+            };
+          }
+          return {
+            ...w,
+            props: { ...w.props, accentColor: act.primaryAccent },
+          };
+        });
+        break;
+      }
+      case 'SYNC_CUTS_TO_BEATS': {
+        const beats = act.beatFrames ?? next.bgmTrack.beatFrames ?? [];
+        const synced = snapUnlockedCutsToBeats(
+          next,
+          beats,
+          act.toleranceFrames ?? 12,
+        );
+        next = synced.timeline;
+        break;
+      }
+      case 'SET_SCENE_TRANSITION': {
+        next.visualTrack = next.visualTrack.map((v) =>
+          v.sceneId === act.sceneId && !v.isLocked
+            ? { ...v, transition: act.transitionType }
+            : v,
+        );
+        break;
+      }
+      case 'ADD_FOREGROUND_CUTOUT': {
+        next.visualTrack = next.visualTrack.map((v) =>
+          v.sceneId === act.sceneId && !v.isLocked
+            ? {
+                ...v,
+                foregroundCutout: {
+                  imageUrl: act.imageUrl,
+                  depthSpeed: act.depthSpeed ?? 1.45,
+                  position: act.position ?? 'center',
+                  scale: act.scale ?? 0.85,
+                },
+              }
             : v,
         );
         break;

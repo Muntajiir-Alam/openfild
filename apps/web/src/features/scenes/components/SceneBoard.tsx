@@ -89,6 +89,8 @@ export function SceneBoard({ projectId }: SceneBoardProps) {
   const [latestFailure, setLatestFailure] = useState<string | null>(null);
   const [bgmUrlDraft, setBgmUrlDraft] = useState('');
   const [bgmVolumeDraft, setBgmVolumeDraft] = useState(0.15);
+  const [autoTrimSilenceDraft, setAutoTrimSilenceDraft] = useState(true);
+  const [studioVoiceEqDraft, setStudioVoiceEqDraft] = useState(true);
   const [bgmSavedNotice, setBgmSavedNotice] = useState(false);
   const [studioMode, setStudioMode] = useState<'timeline' | 'storyboard'>('timeline');
   const [liveAutoPilot, setLiveAutoPilot] = useState<AutoPilotProgressPayload | null>(
@@ -105,8 +107,16 @@ export function SceneBoard({ projectId }: SceneBoardProps) {
     if (data?.project) {
       setBgmUrlDraft(data.project.bgmUrl ?? '');
       setBgmVolumeDraft(data.project.bgmVolume ?? 0.15);
+      setAutoTrimSilenceDraft(data.project.audioConfig?.autoTrimSilence ?? true);
+      setStudioVoiceEqDraft(data.project.audioConfig?.studioVoiceEq ?? true);
     }
-  }, [data?.project?.id, data?.project?.bgmUrl, data?.project?.bgmVolume]);
+  }, [
+    data?.project?.id,
+    data?.project?.bgmUrl,
+    data?.project?.bgmVolume,
+    data?.project?.audioConfig?.autoTrimSilence,
+    data?.project?.audioConfig?.studioVoiceEq,
+  ]);
 
   useEffect(() => {
     setLatestFailure(null);
@@ -409,6 +419,10 @@ export function SceneBoard({ projectId }: SceneBoardProps) {
       body: {
         bgmUrl: cleanUrl,
         bgmVolume: bgmVolumeDraft,
+        audioConfig: {
+          autoTrimSilence: autoTrimSilenceDraft,
+          studioVoiceEq: studioVoiceEqDraft,
+        },
       },
     }).unwrap();
     setBgmSavedNotice(true);
@@ -740,10 +754,31 @@ export function SceneBoard({ projectId }: SceneBoardProps) {
                   Saved
                 </>
               ) : (
-                'Save BGM'
+                'Save Audio'
               )}
             </button>
           </div>
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center gap-4 border-t border-[#E6EBE8] pt-3 text-xs">
+          <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-[#111827]">
+            <input
+              type="checkbox"
+              checked={autoTrimSilenceDraft}
+              onChange={(e) => setAutoTrimSilenceDraft(e.target.checked)}
+              className="accent-[#22C55E]"
+            />
+            Smart Silence Trim (FFmpeg pause removal + timestamp sync)
+          </label>
+          <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-[#111827]">
+            <input
+              type="checkbox"
+              checked={studioVoiceEqDraft}
+              onChange={(e) => setStudioVoiceEqDraft(e.target.checked)}
+              className="accent-[#22C55E]"
+            />
+            Studio Voice EQ (80Hz highpass + broadcast compressor)
+          </label>
         </div>
       </div>
 

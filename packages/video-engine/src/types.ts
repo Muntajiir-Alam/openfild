@@ -6,13 +6,29 @@ import {
   CaptionTemplateId,
   ClipKeyframe,
   ClipTransition,
+  ForegroundCutoutConfig,
+  LayoutMode,
   MediaType,
+  ProjectVibeConfig,
   SfxClip,
   TimelineState,
   VideoBrandKitInput,
   VisualEffectsConfig,
+  WidgetClip,
   WordTimestamp,
 } from '@studio/shared-types';
+
+export {
+  snapUnlockedCutsToBeats,
+  type BeatSyncResult,
+} from './beatSync';
+export {
+  VIBE_PRESETS,
+  VIBE_PRESET_LIST,
+  getVibePreset,
+  resolveProjectVibeConfig,
+  type VibePresetDefinition,
+} from './vibes';
 
 export const VIDEO_COMPOSITION_ID = 'AIStudioVideo';
 export const THUMBNAIL_16X9_ID = 'Thumbnail-16x9';
@@ -42,6 +58,10 @@ export interface VideoSceneInput {
   orderIndex: number;
   mediaUrl: string;
   mediaType?: MediaType;
+  layoutMode?: LayoutMode;
+  secondaryMediaUrl?: string | null;
+  splitLabels?: [string, string];
+  foregroundCutout?: ForegroundCutoutConfig | null;
   audioUrl: string;
   durationMs: number;
   cameraMotion: CameraMotion;
@@ -59,6 +79,8 @@ export interface VideoSfxInput {
   volume: number;
 }
 
+export type VideoWidgetInput = WidgetClip;
+
 export interface VideoCompositionProps extends Record<string, unknown> {
   aspectRatio: AspectRatio;
   fps: number;
@@ -67,9 +89,13 @@ export interface VideoCompositionProps extends Record<string, unknown> {
   captionStyle?: CaptionStyleConfig;
   showCaptions?: boolean;
   showVisuals?: boolean;
+  showWidgets?: boolean;
   visualEffects?: VisualEffectsConfig;
+  projectVibe?: ProjectVibeConfig;
   brandKit?: VideoBrandKitInput;
   sfxTrack?: VideoSfxInput[];
+  widgetTrack?: VideoWidgetInput[];
+  popSfxUrl?: string;
   scenes: VideoSceneInput[];
 }
 
@@ -137,6 +163,17 @@ export function timelineStateToCompositionProps(
       orderIndex: vClip.orderIndex ?? idx + 1,
       mediaUrl: vClip.mediaUrl ? resolve(vClip.mediaUrl) : '',
       mediaType: vClip.mediaType ?? 'image',
+      layoutMode: vClip.layoutMode ?? 'full',
+      secondaryMediaUrl: vClip.secondaryMediaUrl
+        ? resolve(vClip.secondaryMediaUrl)
+        : null,
+      splitLabels: vClip.splitLabels,
+      foregroundCutout: vClip.foregroundCutout
+        ? {
+            ...vClip.foregroundCutout,
+            imageUrl: resolve(vClip.foregroundCutout.imageUrl),
+          }
+        : null,
       audioUrl:
         !controls.voiceover.muted && aClip?.audioUrl ? resolve(aClip.audioUrl) : '',
       durationMs,
@@ -159,6 +196,15 @@ export function timelineStateToCompositionProps(
         volume: sfx.volume,
       }));
 
+  const widgetsMuted = controls.widgets?.muted ?? false;
+  const widgetTrack: VideoWidgetInput[] = widgetsMuted
+    ? []
+    : (timeline.widgetTrack ?? []).map((w) => ({
+        ...w,
+        startFrame: Math.max(0, Math.round(w.startFrame)),
+        durationInFrames: Math.max(15, Math.round(w.durationInFrames)),
+      }));
+
   return {
     aspectRatio: timeline.aspectRatio,
     fps,
@@ -170,7 +216,9 @@ export function timelineStateToCompositionProps(
     captionStyle: timeline.captionTrack.style,
     showCaptions: !controls.captions.muted,
     showVisuals: !controls.visuals.muted,
+    showWidgets: !widgetsMuted,
     visualEffects: timeline.visualEffects,
+    projectVibe: timeline.projectVibe,
     brandKit: brandKit
       ? {
           ...brandKit,
@@ -178,6 +226,40 @@ export function timelineStateToCompositionProps(
         }
       : undefined,
     sfxTrack,
+    widgetTrack,
+    popSfxUrl: controls.sfx.muted ? undefined : resolve('/api/audio/sfx/pop.wav'),
     scenes,
+  };
+}
+
+export function scaleCompositionPropsToFps(
+  props: VideoCompositionProps,
+  targetFps = 60,
+): VideoCompositionProps {
+  const sourceFps = props.fps || VIDEO_FPS;
+  if (sourceFps === targetFps) {
+    return props;
+  }
+  const factor = targetFps / sourceFps;
+
+  return {
+    ...props,
+    fps: targetFps,
+    scenes: props.scenes.map((scene) => ({
+      ...scene,
+      keyframes: scene.keyframes?.map((kf) => ({
+        ...kf,
+        frameOffset: Math.round(kf.frameOffset * factor),
+      })),
+    })),
+    sfxTrack: props.sfxTrack?.map((sfx) => ({
+      ...sfx,
+      frame: Math.round(sfx.frame * factor),
+    })),
+    widgetTrack: props.widgetTrack?.map((widget) => ({
+      ...widget,
+      startFrame: Math.round(widget.startFrame * factor),
+      durationInFrames: Math.max(15, Math.round(widget.durationInFrames * factor)),
+    })),
   };
 }

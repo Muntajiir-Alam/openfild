@@ -164,7 +164,7 @@ export function AppSidebar() {
           </span>
           <div>
             <span className="block text-base font-bold tracking-tight text-white">
-              StudioFlow
+              Openfild
             </span>
             <span className="block text-[10px] font-medium text-gray-400">
               AI Video Automation

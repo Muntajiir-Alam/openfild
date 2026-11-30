@@ -1,5 +1,14 @@
-import { FormEvent, useState } from 'react';
-import { AlertCircle, ArrowRight, Eye, EyeOff, Loader2, Lock, Mail } from 'lucide-react';
+import { FormEvent, useEffect, useState } from 'react';
+import {
+  AlertCircle,
+  ArrowRight,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  Loader2,
+  Lock,
+  Mail,
+} from 'lucide-react';
 import { useAppDispatch } from '@/app/store';
 import { useLoginMutation } from './authApi';
 import { extractAuthErrorMessage } from './authErrors';
@@ -8,16 +17,28 @@ import { resetWorkspaceSession } from './resetWorkspace';
 
 interface LoginPageProps {
   onSwitchMode: (mode: AuthScreenMode) => void;
+  initialEmail?: string;
+  noticeMessage?: string | null;
 }
 
-export function LoginPage({ onSwitchMode }: LoginPageProps) {
+export function LoginPage({
+  onSwitchMode,
+  initialEmail = '',
+  noticeMessage = null,
+}: LoginPageProps) {
   const dispatch = useAppDispatch();
   const [login, { isLoading }] = useLoginMutation();
 
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(initialEmail);
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (initialEmail) {
+      setEmail(initialEmail);
+    }
+  }, [initialEmail]);
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -42,6 +63,16 @@ export function LoginPage({ onSwitchMode }: LoginPageProps) {
 
   return (
     <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+      {noticeMessage && !errorMessage && (
+        <div
+          role="status"
+          className="flex items-start gap-2.5 rounded-2xl border border-[#22C55E]/35 bg-emerald-50 px-4 py-3 text-xs font-medium text-[#15803D]"
+        >
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#22C55E]" />
+          <span>{noticeMessage}</span>
+        </div>
+      )}
+
       {errorMessage && (
         <div
           role="alert"
@@ -116,7 +147,7 @@ export function LoginPage({ onSwitchMode }: LoginPageProps) {
           </>
         ) : (
           <>
-            Sign In to Studio
+            Sign In to Openfild
             <ArrowRight className="h-4 w-4 text-[#22C55E]" />
           </>
         )}

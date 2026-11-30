@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { AgentEditPlanSchema, TimelineState } from '@studio/shared-types';
-import { timelineStateToCompositionProps } from '@studio/video-engine';
+import {
+  scaleCompositionPropsToFps,
+  snapUnlockedCutsToBeats,
+  timelineStateToCompositionProps,
+} from '@studio/video-engine';
+import { realignWordTimestamps } from '../audioPolish.service';
 import { decrypt, encrypt } from '../../../shared/tokenCrypto';
 import {
   buildAssSubtitles,
@@ -20,6 +25,13 @@ import { createBatchBodySchema } from '../../batches/batch.schema';
 import { buildActivityBuckets } from '../../analytics/analytics.service';
 import { generateTakesBodySchema, selectTakeBodySchema } from '../../scenes/scene.schema';
 import { createIngredientBodySchema } from '../../vault/vault.schema';
+import { registerBodySchema } from '../../auth/auth.schema';
+import {
+  AUTH_COOKIE_NAME,
+  hashPassword,
+  parseCookieHeader,
+  verifyPassword,
+} from '../../auth/auth.service';
 
 test('getStylePreset resolves aliases accurately', () => {
   assert.equal(getStylePreset('cinematic').id, 'cinematic_history');
@@ -391,4 +403,327 @@ test('Flow Visual & Ingredients schemas validate takes, ingredients, and selecti
     promptNotes: 'Glowing emerald collar seams',
   });
   assert.equal(ing.category, 'prop');
+});
+
+test('Motion-graphics widgets and split-screen actions validate, apply, and scale to 60fps', () => {
+  const plan = AgentEditPlanSchema.parse({
+    summary: 'Add counter, newspaper highlight, and split screen',
+    actions: [
+      {
+        type: 'ADD_WIDGET',
+        widgetType: 'ANIMATED_COUNTER',
+        sceneId: 's1',
+        startFrame: 15,
+        durationInFrames: 90,
+        position: 'center',
+        props: {
+          startValue: 0,
+          endValue: 500,
+          prefix: '₹',
+          suffix: 'Cr',
+          label: 'Revenue Surge',
+          accentColor: '#22C55E',
+        },
+      },
+      {
+        type: 'ADD_WIDGET',
+        widgetType: 'NEWSPAPER_HIGHLIGHT',
+        sceneId: 's2',
+        startFrame: 120,
+        durationInFrames: 90,
+        position: 'center',
+        props: {
+          headline: 'First Steam Engine Launches Global Trade',
+          highlightedPhrase: 'First Steam Engine',
+          sourceName: 'DAILY CHRONICLE',
+          highlightColor: '#FACC15',
+        },
+      },
+      {
+        type: 'SET_SPLIT_LAYOUT',
+        sceneId: 's2',
+        layoutMode: 'split_vertical',
+        secondaryMediaUrl: '/storage/scene2_after.jpg',
+        splitLabels: ['Before', 'After'],
+      },
+    ],
+  });
+  assert.equal(plan.actions.length, 3);
+
+  const baseTimeline: TimelineState = {
+    fps: 30,
+    aspectRatio: '9:16',
+    totalDurationInFrames: 240,
+    visualTrack: [
+      {
+        id: 'v1',
+        sceneId: 's1',
+        orderIndex: 1,
+        startFrame: 0,
+        durationInFrames: 120,
+        mediaUrl: '/storage/s1.jpg',
+        cameraMotion: 'zoom_in',
+        transition: 'crossfade',
+        isLocked: true,
+      },
+      {
+        id: 'v2',
+        sceneId: 's2',
+        orderIndex: 2,
+        startFrame: 120,
+        durationInFrames: 120,
+        mediaUrl: '/storage/s2.jpg',
+        cameraMotion: 'static',
+        transition: 'crossfade',
+        isLocked: false,
+      },
+    ],
+    audioTrack: [
+      { id: 'a1', sceneId: 's1', startFrame: 0, durationInFrames: 120, audioUrl: '/storage/a1.mp3', volume: 1 },
+      { id: 'a2', sceneId: 's2', startFrame: 120, durationInFrames: 120, audioUrl: '/storage/a2.mp3', volume: 1 },
+    ],
+    captionTrack: {
+      segments: [
+        { id: 'c1', sceneId: 's1', startFrame: 0, durationInFrames: 120, wordTimestamps: [], text: 'One' },
+        { id: 'c2', sceneId: 's2', startFrame: 120, durationInFrames: 120, wordTimestamps: [], text: 'Two' },
+      ],
+      style: { font: 'Plus Jakarta Sans', highlightColor: '#22C55E', position: 'bottom', wordsPerChunk: 2 },
+    },
+    widgetTrack: [],
+    sfxTrack: [],
+    bgmTrack: { url: null, volume: 0.15, fadeOutFrames: 30 },
+    trackControls: {
+      captions: { muted: false, locked: false },
+      visuals: { muted: false, locked: false },
+      voiceover: { muted: false, locked: false },
+      sfx: { muted: false, locked: false },
+      bgm: { muted: false, locked: false },
+      widgets: { muted: false, locked: false },
+    },
+  };
+
+  const edited = applyTimelineActionsServer(baseTimeline, plan.actions);
+  assert.equal(edited.widgetTrack?.length, 2);
+  assert.equal(edited.visualTrack[1]?.layoutMode, 'split_vertical');
+  assert.deepEqual(edited.visualTrack[1]?.splitLabels, ['Before', 'After']);
+
+  const compProps = timelineStateToCompositionProps(edited);
+  const scaled60 = scaleCompositionPropsToFps(compProps, 60);
+  assert.equal(scaled60.fps, 60);
+  assert.equal(scaled60.widgetTrack?.[0]?.startFrame, 30);
+  assert.equal(scaled60.widgetTrack?.[0]?.durationInFrames, 180);
+  assert.equal(scaled60.scenes[1]?.layoutMode, 'split_vertical');
+});
+
+test('APPLY_VIBE and APPLY_PALETTE actions respect locked clips and populate projectVibe', () => {
+  const plan = AgentEditPlanSchema.parse({
+    summary: 'Apply Cyberpunk Tech vibe and extracted moodboard palette',
+    actions: [
+      { type: 'APPLY_VIBE', vibeId: 'CYBERPUNK_TECH' },
+      {
+        type: 'APPLY_PALETTE',
+        primaryAccent: '#10B981',
+        darkTone: '#071410',
+        lightTone: '#ECFDF5',
+        sourceLabel: 'moodboard.png',
+      },
+    ],
+  });
+
+  const timeline: TimelineState = {
+    fps: 30,
+    aspectRatio: '9:16',
+    totalDurationInFrames: 240,
+    visualTrack: [
+      {
+        id: 'v1',
+        sceneId: 's1',
+        orderIndex: 1,
+        startFrame: 0,
+        durationInFrames: 120,
+        mediaUrl: '/storage/s1.jpg',
+        cameraMotion: 'pan_left',
+        transition: 'none',
+        isLocked: true,
+      },
+      {
+        id: 'v2',
+        sceneId: 's2',
+        orderIndex: 2,
+        startFrame: 120,
+        durationInFrames: 120,
+        mediaUrl: '/storage/s2.jpg',
+        cameraMotion: 'static',
+        transition: 'crossfade',
+        isLocked: false,
+      },
+    ],
+    audioTrack: [
+      { id: 'a1', sceneId: 's1', startFrame: 0, durationInFrames: 120, audioUrl: '/storage/a1.mp3', volume: 1 },
+      { id: 'a2', sceneId: 's2', startFrame: 120, durationInFrames: 120, audioUrl: '/storage/a2.mp3', volume: 1 },
+    ],
+    captionTrack: {
+      segments: [
+        { id: 'c1', sceneId: 's1', startFrame: 0, durationInFrames: 120, wordTimestamps: [], text: 'One' },
+        { id: 'c2', sceneId: 's2', startFrame: 120, durationInFrames: 120, wordTimestamps: [], text: 'Two' },
+      ],
+      style: { font: 'Plus Jakarta Sans', highlightColor: '#FACC15', position: 'bottom', wordsPerChunk: 3 },
+    },
+    widgetTrack: [
+      {
+        id: 'w1',
+        type: 'ANIMATED_COUNTER',
+        startFrame: 0,
+        durationInFrames: 90,
+        position: 'center',
+        isLocked: false,
+        props: { startValue: 0, endValue: 100, label: 'Growth', accentColor: '#FACC15' },
+      },
+    ],
+    sfxTrack: [],
+    bgmTrack: { url: null, volume: 0.15, fadeOutFrames: 30 },
+    trackControls: {
+      captions: { muted: false, locked: false },
+      visuals: { muted: false, locked: false },
+      voiceover: { muted: false, locked: false },
+      sfx: { muted: false, locked: false },
+      bgm: { muted: false, locked: false },
+      widgets: { muted: false, locked: false },
+    },
+  };
+
+  const edited = applyTimelineActionsServer(timeline, plan.actions);
+  assert.equal(edited.visualTrack[0]?.cameraMotion, 'pan_left');
+  assert.equal(edited.visualTrack[1]?.transition, 'glitch');
+  assert.equal(edited.projectVibe?.vibeId, 'CYBERPUNK_TECH');
+  assert.equal(edited.projectVibe?.vignetteColor, '#071410');
+  assert.equal(edited.captionTrack.style.highlightColor, '#10B981');
+  assert.equal(edited.captionTrack.style.primaryColor, '#ECFDF5');
+  assert.equal(edited.widgetTrack?.[0]?.props.accentColor, '#10B981');
+
+  const compProps = timelineStateToCompositionProps(edited);
+  assert.equal(
+    compProps.projectVibe?.cssFilter,
+    'contrast(1.2) saturate(1.35) hue-rotate(-10deg)',
+  );
+});
+
+test('Audio polish timestamp realignment, BGM beat sync, 2.5D cutouts, and paper_tear transitions work', () => {
+  const realigned = realignWordTimestamps(
+    [
+      { word: 'Hello', startMs: 400, endMs: 800 },
+      { word: 'world', startMs: 850, endMs: 1300 },
+    ],
+    250,
+    1200,
+  );
+  assert.equal(realigned[0]?.startMs, 150);
+  assert.equal(realigned[0]?.endMs, 550);
+  assert.equal(realigned[1]?.endMs, 1050);
+
+  const plan = AgentEditPlanSchema.parse({
+    summary: 'Sync cuts to beats, add paper tear transition & 2.5D cutout',
+    actions: [
+      { type: 'SYNC_CUTS_TO_BEATS', beatFrames: [96, 210], toleranceFrames: 12 },
+      { type: 'SET_SCENE_TRANSITION', sceneId: 's2', transitionType: 'paper_tear' },
+      {
+        type: 'ADD_FOREGROUND_CUTOUT',
+        sceneId: 's2',
+        imageUrl: '/storage/assets/graphics/train_cutout.png',
+        depthSpeed: 1.5,
+        position: 'bottom-right',
+        scale: 0.9,
+      },
+    ],
+  });
+  assert.equal(plan.actions.length, 3);
+
+  const base: TimelineState = {
+    fps: 30,
+    aspectRatio: '9:16',
+    totalDurationInFrames: 210,
+    visualTrack: [
+      {
+        id: 'v1',
+        sceneId: 's1',
+        orderIndex: 1,
+        startFrame: 0,
+        durationInFrames: 90,
+        mediaUrl: '/storage/s1.jpg',
+        cameraMotion: 'zoom_in',
+        transition: 'none',
+        isLocked: false,
+      },
+      {
+        id: 'v2',
+        sceneId: 's2',
+        orderIndex: 2,
+        startFrame: 90,
+        durationInFrames: 120,
+        mediaUrl: '/storage/s2.jpg',
+        cameraMotion: 'static',
+        transition: 'crossfade',
+        isLocked: false,
+      },
+    ],
+    audioTrack: [
+      { id: 'a1', sceneId: 's1', startFrame: 0, durationInFrames: 90, audioUrl: '/storage/a1.mp3', volume: 1 },
+      { id: 'a2', sceneId: 's2', startFrame: 90, durationInFrames: 120, audioUrl: '/storage/a2.mp3', volume: 1 },
+    ],
+    captionTrack: {
+      segments: [
+        { id: 'c1', sceneId: 's1', startFrame: 0, durationInFrames: 90, wordTimestamps: [], text: 'One' },
+        { id: 'c2', sceneId: 's2', startFrame: 90, durationInFrames: 120, wordTimestamps: [], text: 'Two' },
+      ],
+      style: { font: 'Plus Jakarta Sans', highlightColor: '#22C55E', position: 'bottom', wordsPerChunk: 3 },
+    },
+    sfxTrack: [],
+    bgmTrack: { url: '/api/audio/bgm/upbeat_pulse.wav', volume: 0.2, fadeOutFrames: 30 },
+    trackControls: {
+      captions: { muted: false, locked: false },
+      visuals: { muted: false, locked: false },
+      voiceover: { muted: false, locked: false },
+      sfx: { muted: false, locked: false },
+      bgm: { muted: false, locked: false },
+      widgets: { muted: false, locked: false },
+    },
+  };
+
+  const beatSynced = snapUnlockedCutsToBeats(base, [96, 210], 12);
+  assert.equal(beatSynced.timeline.visualTrack[0]?.durationInFrames, 96);
+  assert.equal(beatSynced.timeline.visualTrack[1]?.startFrame, 96);
+
+  const edited = applyTimelineActionsServer(base, plan.actions);
+  assert.equal(edited.visualTrack[0]?.durationInFrames, 96);
+  assert.equal(edited.visualTrack[1]?.transition, 'paper_tear');
+  assert.equal(edited.visualTrack[1]?.foregroundCutout?.depthSpeed, 1.5);
+});
+
+test('auth hardening enforces 8-char password, bcrypt 12 rounds, and cookie parsing', async () => {
+  const shortRes = registerBodySchema.safeParse({
+    name: 'Creator Name',
+    email: 'creator@example.com',
+    password: '1234567',
+  });
+  assert.equal(shortRes.success, false);
+
+  const validRes = registerBodySchema.safeParse({
+    name: 'Creator Name',
+    email: 'Creator@Example.com',
+    password: 'strongpassword123',
+  });
+  assert.equal(validRes.success, true);
+  if (validRes.success) {
+    assert.equal(validRes.data.email, 'creator@example.com');
+  }
+
+  const hashed = await hashPassword('strongpassword123');
+  assert.ok(hashed.startsWith('$2b$12$') || hashed.startsWith('$2a$12$'));
+  assert.equal(await verifyPassword('strongpassword123', hashed), true);
+  assert.equal(await verifyPassword('wrongpassword', hashed), false);
+
+  const parsedCookies = parseCookieHeader(
+    `theme=dark; ${AUTH_COOKIE_NAME}=abc.def.ghi; empty=`,
+  );
+  assert.equal(parsedCookies[AUTH_COOKIE_NAME], 'abc.def.ghi');
 });

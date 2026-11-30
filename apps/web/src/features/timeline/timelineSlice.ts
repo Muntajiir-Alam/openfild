@@ -1,22 +1,40 @@
 import { PayloadAction, createSlice } from '@reduxjs/toolkit';
 import {
+  AnimatedCounterWidgetProps,
   BgmTrackConfig,
   CameraMotion,
   CaptionStyleConfig,
   CaptionTemplateId,
   ClipKeyframe,
   ClipTransition,
+  ExtendedTimelineTrackKey,
+  ExtractedPalette,
+  ForegroundCutoutConfig,
+  LayoutMode,
   MediaType,
+  NewspaperHighlightWidgetProps,
   ProjectDTO,
+  ProjectVibeConfig,
   SceneDTO,
+  SfxClip,
   SfxType,
+  SocialNewsPopupWidgetProps,
   TimelineAction,
   TimelineState,
-  TimelineTrackKey,
+  VibeId,
+  VisualClip,
   VisualEffectsConfig,
+  WidgetClip,
+  WidgetPosition,
   WordTimestamp,
 } from '@studio/shared-types';
-import { DEFAULT_CAPTION_STYLE, VIDEO_FPS } from '@studio/video-engine/browser';
+import {
+  DEFAULT_CAPTION_STYLE,
+  VIDEO_FPS,
+  getVibePreset,
+  resolveProjectVibeConfig,
+  snapUnlockedCutsToBeats,
+} from '@studio/video-engine/browser';
 
 export type TimelineActionInversePatch =
   | { kind: 'VISUAL_MOTION'; sceneId: string; prevMotion: CameraMotion }
@@ -32,7 +50,40 @@ export type TimelineActionInversePatch =
       sceneId?: string;
       prevTemplate?: CaptionTemplateId | null;
     }
-  | { kind: 'CLIP_KEYFRAMES'; sceneId: string; prevKeyframes?: ClipKeyframe[] };
+  | { kind: 'CLIP_KEYFRAMES'; sceneId: string; prevKeyframes?: ClipKeyframe[] }
+  | { kind: 'REMOVE_ADDED_WIDGET'; widgetId: string }
+  | {
+      kind: 'VISUAL_LAYOUT';
+      sceneId: string;
+      prevLayoutMode?: LayoutMode;
+      prevSecondaryMediaUrl?: string | null;
+      prevSplitLabels?: [string, string];
+    }
+  | {
+      kind: 'VIBE_AND_PALETTE_SNAPSHOT';
+      prevProjectVibe?: ProjectVibeConfig;
+      prevPaletteLock?: ExtractedPalette | null;
+      prevVisualEffects?: VisualEffectsConfig;
+      prevCaptionStyle: CaptionStyleConfig;
+      prevBgmTrack: BgmTrackConfig;
+      prevVisualTrack: VisualClip[];
+      prevWidgetTrack?: WidgetClip[];
+      prevSfxTrack: SfxClip[];
+    }
+  | {
+      kind: 'SCENE_TRANSITION';
+      sceneId: string;
+      prevTransition: ClipTransition;
+    }
+  | {
+      kind: 'SCENE_CUTOUT';
+      sceneId: string;
+      prevCutout?: ForegroundCutoutConfig | null;
+    }
+  | {
+      kind: 'BEAT_SYNC_DURATIONS';
+      prevDurations: Array<{ sceneId: string; durationInFrames: number }>;
+    };
 
 export interface AgentActionRecord {
   id: string;
@@ -61,6 +112,7 @@ interface TimelineEditorReduxState {
   isPlaying: boolean;
   zoomLevel: number; // pixels per second (default 72)
   selectedClipId: string | null;
+  selectedWidgetId: string | null;
   selectedKeyframeOffset: number | null;
   highlightedClipIds: string[];
   mutationVersion: number;
@@ -213,6 +265,10 @@ export function buildTimelineFromProject(
       durationInFrames: savedV?.durationInFrames ?? computedFrames,
       mediaUrl: scene.mediaUrl,
       mediaType: scene.mediaType ?? savedV?.mediaType ?? 'image',
+      layoutMode: savedV?.layoutMode ?? 'full',
+      secondaryMediaUrl: savedV?.secondaryMediaUrl ?? null,
+      splitLabels: savedV?.splitLabels,
+      foregroundCutout: savedV?.foregroundCutout ?? null,
       cameraMotion: savedV?.cameraMotion ?? scene.cameraMotion ?? 'static',
       transition: savedV?.transition ?? ('crossfade' as ClipTransition),
       visualPrompt: scene.visualPrompt,
@@ -262,17 +318,28 @@ export function buildTimelineFromProject(
       segments,
       style: project.timeline?.captionTrack?.style ?? DEFAULT_CAPTION_STYLE,
     },
+    widgetTrack: project.timeline?.widgetTrack ?? [],
     sfxTrack: project.timeline?.sfxTrack ?? [],
     bgmTrack: project.timeline?.bgmTrack ?? {
       url: project.bgmUrl,
       volume: project.bgmVolume ?? 0.15,
       fadeOutFrames: fps,
     },
-    trackControls: project.timeline?.trackControls ?? DEFAULT_TRACK_CONTROLS,
+    trackControls: {
+      ...DEFAULT_TRACK_CONTROLS,
+      ...(project.timeline?.trackControls ?? {}),
+      widgets: project.timeline?.trackControls?.widgets ?? {
+        muted: false,
+        locked: false,
+      },
+    },
     visualEffects: project.timeline?.visualEffects ?? {
       filmGrain: false,
       vignette: false,
     },
+    projectVibe: project.timeline?.projectVibe,
+    paletteLock: project.timeline?.paletteLock ?? null,
+    magneticMode: project.timeline?.magneticMode ?? true,
   };
 
   return recalculateTrackLayout(raw);
@@ -296,6 +363,7 @@ const initialState: TimelineEditorReduxState = {
   isPlaying: false,
   zoomLevel: 72,
   selectedClipId: null,
+  selectedWidgetId: null,
   selectedKeyframeOffset: null,
   highlightedClipIds: [],
   mutationVersion: 0,
@@ -391,6 +459,12 @@ const timelineSlice = createSlice({
 
     setSelectedClipId(state, action: PayloadAction<string | null>) {
       state.selectedClipId = action.payload;
+      state.selectedWidgetId = null;
+      state.selectedKeyframeOffset = null;
+    },
+
+    setSelectedWidgetId(state, action: PayloadAction<string | null>) {
+      state.selectedWidgetId = action.payload;
       state.selectedKeyframeOffset = null;
     },
 
@@ -412,7 +486,10 @@ const timelineSlice = createSlice({
 
     toggleClipLock(
       state,
-      action: PayloadAction<{ track: 'visuals' | 'captions' | 'sfx'; id: string }>,
+      action: PayloadAction<{
+        track: 'visuals' | 'captions' | 'sfx' | 'widgets';
+        id: string;
+      }>,
     ) {
       if (!state.present) return;
       const next = cloneTimeline(state.present);
@@ -424,6 +501,10 @@ const timelineSlice = createSlice({
       } else if (track === 'captions') {
         next.captionTrack.segments = next.captionTrack.segments.map((s) =>
           s.sceneId === id ? { ...s, isLocked: !s.isLocked } : s,
+        );
+      } else if (track === 'widgets') {
+        next.widgetTrack = (next.widgetTrack ?? []).map((w) =>
+          w.id === id ? { ...w, isLocked: !w.isLocked } : w,
         );
       } else {
         next.sfxTrack = next.sfxTrack.map((s) =>
@@ -443,6 +524,10 @@ const timelineSlice = createSlice({
         visualPrompt?: string;
         mediaUrl?: string;
         mediaType?: MediaType;
+        layoutMode?: LayoutMode;
+        secondaryMediaUrl?: string | null;
+        splitLabels?: [string, string];
+        foregroundCutout?: ForegroundCutoutConfig | null;
       }>,
     ) {
       if (!state.present || state.present.trackControls.visuals.locked) return;
@@ -635,6 +720,89 @@ const timelineSlice = createSlice({
       pushUndoSnapshot(state, next);
     },
 
+    addWidgetClip(
+      state,
+      action: PayloadAction<{
+        widget: Omit<WidgetClip, 'id'> & { id?: string };
+        selectOnAdd?: boolean;
+      }>,
+    ) {
+      if (!state.present || state.present.trackControls.widgets?.locked) return;
+      const next = cloneTimeline(state.present);
+      const id =
+        action.payload.widget.id ??
+        `w_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const created = {
+        ...action.payload.widget,
+        id,
+        startFrame: Math.max(0, Math.round(action.payload.widget.startFrame)),
+        durationInFrames: Math.max(
+          15,
+          Math.round(action.payload.widget.durationInFrames),
+        ),
+        manuallyEditedFields: ['startFrame', 'props'],
+      } as WidgetClip;
+      next.widgetTrack = [...(next.widgetTrack ?? []), created];
+      pushUndoSnapshot(state, next);
+      if (action.payload.selectOnAdd !== false) {
+        state.selectedWidgetId = id;
+      }
+    },
+
+    updateWidgetClip(
+      state,
+      action: PayloadAction<{
+        id: string;
+        startFrame?: number;
+        durationInFrames?: number;
+        position?: WidgetPosition;
+        props?: Record<string, unknown>;
+      }>,
+    ) {
+      if (!state.present || state.present.trackControls.widgets?.locked) return;
+      const { id, startFrame, durationInFrames, position, props } = action.payload;
+      const editedKeys: string[] = [];
+      if (startFrame !== undefined) editedKeys.push('startFrame');
+      if (durationInFrames !== undefined) editedKeys.push('durationInFrames');
+      if (position !== undefined) editedKeys.push('position');
+      if (props !== undefined) editedKeys.push('props');
+
+      const next = cloneTimeline(state.present);
+      next.widgetTrack = (next.widgetTrack ?? []).map((widget) => {
+        if (widget.id !== id) return widget;
+        return {
+          ...widget,
+          ...(startFrame !== undefined
+            ? { startFrame: Math.max(0, Math.round(startFrame)) }
+            : {}),
+          ...(durationInFrames !== undefined
+            ? { durationInFrames: Math.max(15, Math.round(durationInFrames)) }
+            : {}),
+          ...(position !== undefined ? { position } : {}),
+          ...(props !== undefined
+            ? { props: { ...widget.props, ...props } as WidgetClip['props'] }
+            : {}),
+          manuallyEditedFields: appendEditedFields(
+            widget.manuallyEditedFields,
+            editedKeys,
+          ),
+        } as WidgetClip;
+      });
+      pushUndoSnapshot(state, next);
+    },
+
+    removeWidgetClip(state, action: PayloadAction<string>) {
+      if (!state.present || state.present.trackControls.widgets?.locked) return;
+      const next = cloneTimeline(state.present);
+      next.widgetTrack = (next.widgetTrack ?? []).filter(
+        (w) => w.id !== action.payload,
+      );
+      if (state.selectedWidgetId === action.payload) {
+        state.selectedWidgetId = null;
+      }
+      pushUndoSnapshot(state, next);
+    },
+
     updateBgmTrack(
       state,
       action: PayloadAction<Partial<{ url: string | null; volume: number; fadeOutFrames: number }>>,
@@ -648,20 +816,180 @@ const timelineSlice = createSlice({
       pushUndoSnapshot(state, next);
     },
 
-    toggleTrackMute(state, action: PayloadAction<TimelineTrackKey>) {
+    toggleTrackMute(state, action: PayloadAction<ExtendedTimelineTrackKey>) {
       if (!state.present) return;
       const next = cloneTimeline(state.present);
       const key = action.payload;
-      next.trackControls[key].muted = !next.trackControls[key].muted;
+      if (key === 'widgets') {
+        const cur = next.trackControls.widgets ?? { muted: false, locked: false };
+        next.trackControls.widgets = { ...cur, muted: !cur.muted };
+      } else {
+        next.trackControls[key].muted = !next.trackControls[key].muted;
+      }
       pushUndoSnapshot(state, next);
     },
 
-    toggleTrackLock(state, action: PayloadAction<TimelineTrackKey>) {
+    toggleTrackLock(state, action: PayloadAction<ExtendedTimelineTrackKey>) {
       if (!state.present) return;
       const next = cloneTimeline(state.present);
       const key = action.payload;
-      next.trackControls[key].locked = !next.trackControls[key].locked;
+      if (key === 'widgets') {
+        const cur = next.trackControls.widgets ?? { muted: false, locked: false };
+        next.trackControls.widgets = { ...cur, locked: !cur.locked };
+      } else {
+        next.trackControls[key].locked = !next.trackControls[key].locked;
+      }
       pushUndoSnapshot(state, next);
+    },
+
+    applyVibePreset(state, action: PayloadAction<VibeId>) {
+      if (!state.present) return;
+      const next = cloneTimeline(state.present);
+      const preset = getVibePreset(action.payload);
+      next.projectVibe = resolveProjectVibeConfig(action.payload);
+      next.visualEffects = {
+        filmGrain: preset.overlay === 'film_grain',
+        vignette: preset.vignetteIntensity > 0,
+      };
+      next.captionTrack.style = {
+        ...next.captionTrack.style,
+        captionTemplate: preset.captionTemplate,
+        font: preset.captionFont,
+        highlightColor: preset.highlightColor,
+        primaryColor: preset.primaryTextColor,
+      };
+      next.bgmTrack = {
+        ...next.bgmTrack,
+        url: preset.bgmUrl,
+        volume: preset.bgmVolume,
+      };
+
+      const modifiedIds: string[] = [];
+      next.visualTrack = next.visualTrack.map((v) => {
+        if (v.isLocked) return v;
+        modifiedIds.push(v.sceneId);
+        return {
+          ...v,
+          cameraMotion: preset.cameraMotion,
+          transition: preset.transition,
+        };
+      });
+
+      if (preset.sfxPattern && preset.sfxPattern.length > 0 && !next.trackControls.sfx.locked) {
+        next.visualTrack.forEach((v, idx) => {
+          if (v.isLocked || idx === 0) return;
+          const sfxType = preset.sfxPattern![(idx - 1) % preset.sfxPattern!.length]!;
+          next.sfxTrack.push({
+            id: `sfx_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 5)}`,
+            sceneId: v.sceneId,
+            frame: Math.max(0, v.startFrame - 4),
+            sfxType,
+            volume: 0.65,
+          });
+        });
+      }
+
+      pushUndoSnapshot(state, next);
+      state.highlightedClipIds = modifiedIds;
+    },
+
+    applyColorPalette(state, action: PayloadAction<ExtractedPalette>) {
+      if (!state.present) return;
+      const palette = action.payload;
+      const next = cloneTimeline(state.present);
+      next.paletteLock = palette;
+      next.captionTrack.style = {
+        ...next.captionTrack.style,
+        highlightColor: palette.primaryAccent,
+        primaryColor: palette.lightTone,
+      };
+      next.projectVibe = {
+        vibeId: next.projectVibe?.vibeId ?? null,
+        cssFilter: next.projectVibe?.cssFilter ?? '',
+        vignetteIntensity: Math.max(next.projectVibe?.vignetteIntensity ?? 0.36, 0.36),
+        vignetteColor: palette.darkTone,
+        overlay: next.projectVibe?.overlay ?? 'none',
+        accentColor: palette.primaryAccent,
+        primaryTextColor: palette.lightTone,
+      };
+      next.widgetTrack = (next.widgetTrack ?? []).map((w) => {
+        if (w.isLocked) return w;
+        if (w.type === 'NEWSPAPER_HIGHLIGHT') {
+          return {
+            ...w,
+            props: { ...w.props, highlightColor: palette.primaryAccent },
+          };
+        }
+        return {
+          ...w,
+          props: { ...w.props, accentColor: palette.primaryAccent },
+        };
+      });
+      pushUndoSnapshot(state, next);
+    },
+
+    clearColorPaletteLock(state) {
+      if (!state.present) return;
+      const next = cloneTimeline(state.present);
+      next.paletteLock = null;
+      pushUndoSnapshot(state, next);
+    },
+
+    toggleMagneticMode(state) {
+      if (!state.present) return;
+      const next = cloneTimeline(state.present);
+      next.magneticMode = !(next.magneticMode ?? true);
+      pushUndoSnapshot(state, next);
+    },
+
+    rippleDeleteVisualClip(state, action: PayloadAction<string>) {
+      if (!state.present || state.present.trackControls.visuals.locked) return;
+      const sceneId = action.payload;
+      const target = state.present.visualTrack.find((v) => v.sceneId === sceneId);
+      if (!target || target.isLocked || state.present.visualTrack.length <= 1) {
+        return;
+      }
+      const next = cloneTimeline(state.present);
+      next.visualTrack = next.visualTrack.filter((v) => v.sceneId !== sceneId);
+      next.audioTrack = next.audioTrack.filter((a) => a.sceneId !== sceneId);
+      next.captionTrack.segments = next.captionTrack.segments.filter(
+        (c) => c.sceneId !== sceneId,
+      );
+      next.sfxTrack = next.sfxTrack.filter((s) => s.sceneId !== sceneId);
+      if (next.widgetTrack) {
+        next.widgetTrack = next.widgetTrack.filter((w) => w.sceneId !== sceneId);
+      }
+
+      if (state.selectedClipId === sceneId) {
+        state.selectedClipId = next.visualTrack[0]?.sceneId ?? null;
+      }
+      pushUndoSnapshot(state, next);
+    },
+
+    setBgmBeatFrames(state, action: PayloadAction<number[]>) {
+      if (!state.present) return;
+      const next = cloneTimeline(state.present);
+      next.bgmTrack = {
+        ...next.bgmTrack,
+        beatFrames: action.payload,
+      };
+      pushUndoSnapshot(state, next);
+    },
+
+    syncCutsToBeats(
+      state,
+      action: PayloadAction<{ beatFrames?: number[]; toleranceFrames?: number } | undefined>,
+    ) {
+      if (!state.present || state.present.trackControls.visuals.locked) return;
+      const beats =
+        action.payload?.beatFrames ?? state.present.bgmTrack.beatFrames ?? [];
+      const tolerance = action.payload?.toleranceFrames ?? 12;
+      if (beats.length === 0) return;
+
+      const next = cloneTimeline(state.present);
+      const result = snapUnlockedCutsToBeats(next, beats, tolerance);
+      pushUndoSnapshot(state, result.timeline);
+      state.highlightedClipIds = result.snappedSceneIds;
     },
 
     applyAgentActions(
@@ -944,6 +1272,274 @@ const timelineSlice = createSlice({
             });
             break;
           }
+          case 'SET_SPLIT_LAYOUT': {
+            const target = next.visualTrack.find((v) => v.sceneId === act.sceneId);
+            if (!target) break;
+            const prevLayoutMode = target.layoutMode;
+            const prevSecondaryMediaUrl = target.secondaryMediaUrl;
+            const prevSplitLabels = target.splitLabels;
+            next.visualTrack = next.visualTrack.map((v) =>
+              v.sceneId === act.sceneId
+                ? {
+                    ...v,
+                    layoutMode: act.layoutMode,
+                    ...(act.secondaryMediaUrl !== undefined
+                      ? { secondaryMediaUrl: act.secondaryMediaUrl }
+                      : {}),
+                    ...(act.splitLabels !== undefined
+                      ? { splitLabels: act.splitLabels }
+                      : {}),
+                  }
+                : v,
+            );
+            modifiedSceneIds.add(act.sceneId);
+            actionRecords.push({
+              id: recordId,
+              action: act,
+              inversePatch: {
+                kind: 'VISUAL_LAYOUT',
+                sceneId: act.sceneId,
+                prevLayoutMode,
+                prevSecondaryMediaUrl,
+                prevSplitLabels,
+              },
+            });
+            break;
+          }
+          case 'ADD_WIDGET': {
+            const sceneClip = act.sceneId
+              ? next.visualTrack.find((v) => v.sceneId === act.sceneId)
+              : undefined;
+            const startFrame = Math.max(
+              0,
+              Math.round(act.startFrame ?? sceneClip?.startFrame ?? 0),
+            );
+            const widgetId = `w_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+            const position: WidgetPosition =
+              act.position ??
+              (act.widgetType === 'SOCIAL_NEWS_POPUP' ? 'top' : 'center');
+            const list = next.widgetTrack ?? [];
+            if (act.widgetType === 'ANIMATED_COUNTER') {
+              list.push({
+                id: widgetId,
+                type: 'ANIMATED_COUNTER',
+                startFrame,
+                durationInFrames: act.durationInFrames,
+                position,
+                sceneId: act.sceneId,
+                props: act.props as AnimatedCounterWidgetProps,
+              });
+            } else if (act.widgetType === 'NEWSPAPER_HIGHLIGHT') {
+              list.push({
+                id: widgetId,
+                type: 'NEWSPAPER_HIGHLIGHT',
+                startFrame,
+                durationInFrames: act.durationInFrames,
+                position,
+                sceneId: act.sceneId,
+                props: act.props as NewspaperHighlightWidgetProps,
+              });
+            } else {
+              list.push({
+                id: widgetId,
+                type: 'SOCIAL_NEWS_POPUP',
+                startFrame,
+                durationInFrames: act.durationInFrames,
+                position,
+                sceneId: act.sceneId,
+                props: act.props as SocialNewsPopupWidgetProps,
+              });
+            }
+            next.widgetTrack = list;
+            if (act.sceneId) {
+              modifiedSceneIds.add(act.sceneId);
+            }
+            actionRecords.push({
+              id: recordId,
+              action: act,
+              inversePatch: {
+                kind: 'REMOVE_ADDED_WIDGET',
+                widgetId,
+              },
+            });
+            break;
+          }
+          case 'APPLY_VIBE': {
+            const snap = {
+              kind: 'VIBE_AND_PALETTE_SNAPSHOT' as const,
+              prevProjectVibe: next.projectVibe ? { ...next.projectVibe } : undefined,
+              prevPaletteLock: next.paletteLock ? { ...next.paletteLock } : null,
+              prevVisualEffects: next.visualEffects
+                ? { ...next.visualEffects }
+                : undefined,
+              prevCaptionStyle: { ...next.captionTrack.style },
+              prevBgmTrack: { ...next.bgmTrack },
+              prevVisualTrack: next.visualTrack.map((v) => ({ ...v })),
+              prevWidgetTrack: next.widgetTrack ? [...next.widgetTrack] : undefined,
+              prevSfxTrack: [...next.sfxTrack],
+            };
+            const preset = getVibePreset(act.vibeId);
+            next.projectVibe = resolveProjectVibeConfig(act.vibeId);
+            next.visualEffects = {
+              filmGrain: preset.overlay === 'film_grain',
+              vignette: preset.vignetteIntensity > 0,
+            };
+            next.captionTrack.style = {
+              ...next.captionTrack.style,
+              captionTemplate: preset.captionTemplate,
+              font: preset.captionFont,
+              highlightColor: preset.highlightColor,
+              primaryColor: preset.primaryTextColor,
+            };
+            next.bgmTrack = {
+              ...next.bgmTrack,
+              url: preset.bgmUrl,
+              volume: preset.bgmVolume,
+            };
+            next.visualTrack = next.visualTrack.map((v) => {
+              if (v.isLocked) return v;
+              modifiedSceneIds.add(v.sceneId);
+              return {
+                ...v,
+                cameraMotion: preset.cameraMotion,
+                transition: preset.transition,
+              };
+            });
+            actionRecords.push({
+              id: recordId,
+              action: act,
+              inversePatch: snap,
+            });
+            break;
+          }
+          case 'APPLY_PALETTE': {
+            const snap = {
+              kind: 'VIBE_AND_PALETTE_SNAPSHOT' as const,
+              prevProjectVibe: next.projectVibe ? { ...next.projectVibe } : undefined,
+              prevPaletteLock: next.paletteLock ? { ...next.paletteLock } : null,
+              prevVisualEffects: next.visualEffects
+                ? { ...next.visualEffects }
+                : undefined,
+              prevCaptionStyle: { ...next.captionTrack.style },
+              prevBgmTrack: { ...next.bgmTrack },
+              prevVisualTrack: next.visualTrack.map((v) => ({ ...v })),
+              prevWidgetTrack: next.widgetTrack ? [...next.widgetTrack] : undefined,
+              prevSfxTrack: [...next.sfxTrack],
+            };
+            next.paletteLock = {
+              primaryAccent: act.primaryAccent,
+              darkTone: act.darkTone,
+              lightTone: act.lightTone,
+              sourceLabel: act.sourceLabel,
+            };
+            next.captionTrack.style = {
+              ...next.captionTrack.style,
+              highlightColor: act.primaryAccent,
+              primaryColor: act.lightTone,
+            };
+            next.projectVibe = {
+              vibeId: next.projectVibe?.vibeId ?? null,
+              cssFilter: next.projectVibe?.cssFilter ?? '',
+              vignetteIntensity: Math.max(
+                next.projectVibe?.vignetteIntensity ?? 0.36,
+                0.36,
+              ),
+              vignetteColor: act.darkTone,
+              overlay: next.projectVibe?.overlay ?? 'none',
+              accentColor: act.primaryAccent,
+              primaryTextColor: act.lightTone,
+            };
+            next.widgetTrack = (next.widgetTrack ?? []).map((w) => {
+              if (w.isLocked) return w;
+              if (w.type === 'NEWSPAPER_HIGHLIGHT') {
+                return {
+                  ...w,
+                  props: { ...w.props, highlightColor: act.primaryAccent },
+                };
+              }
+              return {
+                ...w,
+                props: { ...w.props, accentColor: act.primaryAccent },
+              };
+            });
+            actionRecords.push({
+              id: recordId,
+              action: act,
+              inversePatch: snap,
+            });
+            break;
+          }
+          case 'SYNC_CUTS_TO_BEATS': {
+            const beats = act.beatFrames ?? next.bgmTrack.beatFrames ?? [];
+            const prevDurations = next.visualTrack.map((v) => ({
+              sceneId: v.sceneId,
+              durationInFrames: v.durationInFrames,
+            }));
+            const synced = snapUnlockedCutsToBeats(
+              next,
+              beats,
+              act.toleranceFrames ?? 12,
+            );
+            next = synced.timeline;
+            synced.snappedSceneIds.forEach((id) => modifiedSceneIds.add(id));
+            actionRecords.push({
+              id: recordId,
+              action: act,
+              inversePatch: {
+                kind: 'BEAT_SYNC_DURATIONS',
+                prevDurations,
+              },
+            });
+            break;
+          }
+          case 'SET_SCENE_TRANSITION': {
+            const target = next.visualTrack.find((v) => v.sceneId === act.sceneId);
+            if (!target) break;
+            const prevTransition = target.transition;
+            next.visualTrack = next.visualTrack.map((v) =>
+              v.sceneId === act.sceneId ? { ...v, transition: act.transitionType } : v,
+            );
+            modifiedSceneIds.add(act.sceneId);
+            actionRecords.push({
+              id: recordId,
+              action: act,
+              inversePatch: {
+                kind: 'SCENE_TRANSITION',
+                sceneId: act.sceneId,
+                prevTransition,
+              },
+            });
+            break;
+          }
+          case 'ADD_FOREGROUND_CUTOUT': {
+            const target = next.visualTrack.find((v) => v.sceneId === act.sceneId);
+            if (!target) break;
+            const prevCutout = target.foregroundCutout ?? null;
+            next.visualTrack = next.visualTrack.map((v) =>
+              v.sceneId === act.sceneId
+                ? {
+                    ...v,
+                    foregroundCutout: {
+                      imageUrl: act.imageUrl,
+                      depthSpeed: act.depthSpeed ?? 1.45,
+                      position: act.position ?? 'center',
+                      scale: act.scale ?? 0.85,
+                    },
+                  }
+                : v,
+            );
+            modifiedSceneIds.add(act.sceneId);
+            actionRecords.push({
+              id: recordId,
+              action: act,
+              inversePatch: {
+                kind: 'SCENE_CUTOUT',
+                sceneId: act.sceneId,
+                prevCutout,
+              },
+            });
+            break;
+          }
         }
       });
 
@@ -1046,6 +1642,59 @@ const timelineSlice = createSlice({
           );
           highlighted.push(patch.sceneId);
           break;
+        case 'REMOVE_ADDED_WIDGET':
+          next.widgetTrack = (next.widgetTrack ?? []).filter(
+            (w) => w.id !== patch.widgetId,
+          );
+          break;
+        case 'VISUAL_LAYOUT':
+          next.visualTrack = next.visualTrack.map((v) =>
+            v.sceneId === patch.sceneId
+              ? {
+                  ...v,
+                  layoutMode: patch.prevLayoutMode,
+                  secondaryMediaUrl: patch.prevSecondaryMediaUrl,
+                  splitLabels: patch.prevSplitLabels,
+                }
+              : v,
+          );
+          highlighted.push(patch.sceneId);
+          break;
+        case 'VIBE_AND_PALETTE_SNAPSHOT':
+          next.projectVibe = patch.prevProjectVibe;
+          next.paletteLock = patch.prevPaletteLock;
+          next.visualEffects = patch.prevVisualEffects;
+          next.captionTrack.style = patch.prevCaptionStyle;
+          next.bgmTrack = patch.prevBgmTrack;
+          next.visualTrack = patch.prevVisualTrack;
+          next.widgetTrack = patch.prevWidgetTrack;
+          next.sfxTrack = patch.prevSfxTrack;
+          break;
+        case 'SCENE_TRANSITION':
+          next.visualTrack = next.visualTrack.map((v) =>
+            v.sceneId === patch.sceneId ? { ...v, transition: patch.prevTransition } : v,
+          );
+          highlighted.push(patch.sceneId);
+          break;
+        case 'SCENE_CUTOUT':
+          next.visualTrack = next.visualTrack.map((v) =>
+            v.sceneId === patch.sceneId
+              ? { ...v, foregroundCutout: patch.prevCutout ?? null }
+              : v,
+          );
+          highlighted.push(patch.sceneId);
+          break;
+        case 'BEAT_SYNC_DURATIONS': {
+          const prevMap = new Map(
+            patch.prevDurations.map((d) => [d.sceneId, d.durationInFrames]),
+          );
+          next.visualTrack = next.visualTrack.map((v) => {
+            const d = prevMap.get(v.sceneId);
+            return d !== undefined ? { ...v, durationInFrames: d } : v;
+          });
+          next = recalculateTrackLayout(next);
+          break;
+        }
       }
 
       pushUndoSnapshot(state, next);
@@ -1088,6 +1737,7 @@ export const {
   setIsPlaying,
   setZoomLevel,
   setSelectedClipId,
+  setSelectedWidgetId,
   setSelectedKeyframeOffset,
   clearHighlightedClips,
   setSaveStatus,
@@ -1101,9 +1751,19 @@ export const {
   setCaptionTemplate,
   addSfxClip,
   removeSfxClip,
+  addWidgetClip,
+  updateWidgetClip,
+  removeWidgetClip,
   updateBgmTrack,
   toggleTrackMute,
   toggleTrackLock,
+  applyVibePreset,
+  applyColorPalette,
+  clearColorPaletteLock,
+  toggleMagneticMode,
+  rippleDeleteVisualClip,
+  setBgmBeatFrames,
+  syncCutsToBeats,
   applyAgentActions,
   revertAgentAction,
   undoTimeline,

@@ -5,6 +5,7 @@ import {
   VideoCompositionProps,
   calculateSceneTimings,
   getVideoDimensions,
+  scaleCompositionPropsToFps,
   timelineStateToCompositionProps,
 } from '@studio/video-engine/browser';
 import { Player, PlayerRef } from '@remotion/player';
@@ -108,13 +109,17 @@ export function TimelineStudio({
     return () => clearTimeout(timer);
   }, [mutationVersion, present, project.id, saveTimeline, dispatch]);
 
+  const previewFps = 60;
+  const fps = present?.fps || VIDEO_FPS;
+
   // Sync Remotion Player events -> Redux frame & play state
   useEffect(() => {
     const player = playerRef.current;
     if (!player) return;
 
     const onFrameUpdate = (e: { detail: { frame: number } }) => {
-      dispatch(setCurrentFrame(e.detail.frame));
+      const timelineFrame = Math.round((e.detail.frame * fps) / previewFps);
+      dispatch(setCurrentFrame(timelineFrame));
     };
     const onPlay = () => dispatch(setIsPlaying(true));
     const onPause = () => dispatch(setIsPlaying(false));
@@ -131,14 +136,15 @@ export function TimelineStudio({
       player.removeEventListener('pause', onPause);
       player.removeEventListener('ended', onEnded);
     };
-  }, [dispatch, present?.aspectRatio]);
+  }, [dispatch, fps, previewFps, present?.aspectRatio]);
 
   const handleSeekFrame = useCallback(
     (frame: number) => {
       dispatch(setCurrentFrame(frame));
-      playerRef.current?.seekTo(frame);
+      const playerFrame = Math.round((frame * previewFps) / fps);
+      playerRef.current?.seekTo(playerFrame);
     },
-    [dispatch],
+    [dispatch, fps, previewFps],
   );
 
   const handleTogglePlay = useCallback(() => {
@@ -180,23 +186,27 @@ export function TimelineStudio({
   }, [project.brandKitId, brandKits]);
 
   const compositionProps: VideoCompositionProps = useMemo(() => {
-    if (!present) {
-      return {
-        aspectRatio: project.aspectRatio,
-        fps: VIDEO_FPS,
-        bgmVolume: project.bgmVolume ?? 0.15,
-        brandKit: activeBrandKit,
-        scenes: [],
-      };
-    }
-    return timelineStateToCompositionProps(present, undefined, activeBrandKit);
-  }, [present, project.aspectRatio, project.bgmVolume, activeBrandKit]);
+    const baseProps: VideoCompositionProps = !present
+      ? {
+          aspectRatio: project.aspectRatio,
+          fps: VIDEO_FPS,
+          bgmVolume: project.bgmVolume ?? 0.15,
+          brandKit: activeBrandKit,
+          scenes: [],
+        }
+      : timelineStateToCompositionProps(present, undefined, activeBrandKit);
 
-  const fps = present?.fps || VIDEO_FPS;
+    return scaleCompositionPropsToFps(baseProps, previewFps);
+  }, [present, project.aspectRatio, project.bgmVolume, activeBrandKit, previewFps]);
+
   const dimensions = getVideoDimensions(compositionProps.aspectRatio);
   const { totalDurationInFrames } = useMemo(
     () => calculateSceneTimings(compositionProps.scenes, fps),
     [compositionProps.scenes, fps],
+  );
+  const { totalDurationInFrames: previewDurationInFrames } = useMemo(
+    () => calculateSceneTimings(compositionProps.scenes, previewFps),
+    [compositionProps.scenes, previewFps],
   );
 
   useTimelineShortcuts({
@@ -307,8 +317,8 @@ export function TimelineStudio({
                 ref={playerRef}
                 component={VideoComposition}
                 inputProps={compositionProps}
-                durationInFrames={totalDurationInFrames}
-                fps={fps}
+                durationInFrames={previewDurationInFrames}
+                fps={previewFps}
                 compositionWidth={dimensions.width}
                 compositionHeight={dimensions.height}
                 style={{ width: '100%', height: '100%' }}

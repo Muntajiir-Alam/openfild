@@ -132,9 +132,15 @@ export interface BgmTrackPreset {
   url: string;
 }
 
+export interface ProjectAudioConfig {
+  autoTrimSilence: boolean;
+  studioVoiceEq: boolean;
+}
+
 export interface UpdateAudioSettingsInput {
   bgmUrl?: string | null;
   bgmVolume?: number;
+  audioConfig?: Partial<ProjectAudioConfig>;
 }
 
 export interface ProjectDTO {
@@ -147,6 +153,7 @@ export interface ProjectDTO {
   voiceSpeed: string;
   bgmUrl: string | null;
   bgmVolume: number;
+  audioConfig?: ProjectAudioConfig;
   status: ProjectStatus;
   finalVideoUrl: string | null;
   thumbnailUrl?: string | null;

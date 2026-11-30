@@ -1,5 +1,7 @@
 import { Router } from 'express';
-import { createRateLimiter } from '../../shared/middleware/security';
+import rateLimit from 'express-rate-limit';
+import { RedisStore } from 'rate-limit-redis';
+import { getSharedRedisClient } from '../../config/redis';
 import { validateRequest } from '../../shared/middleware/validate';
 import { asyncHandler } from '../../shared/utils/http';
 import * as authController from './auth.controller';
@@ -8,9 +10,28 @@ import { loginBodySchema, registerBodySchema } from './auth.schema';
 
 const router = Router();
 
-const authRateLimiter = createRateLimiter({
-  windowMs: 5 * 60_000,
-  maxRequests: 40,
+const authRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  store: new RedisStore({
+    prefix: 'rl:auth:',
+    sendCommand: (...args: string[]) => {
+      const [command, ...rest] = args;
+      return getSharedRedisClient().call(command, ...rest) as Promise<number | string>;
+    },
+  }),
+  handler: (_req, res) => {
+    res.status(429).json({
+      success: false,
+      error: {
+        code: 'RATE_LIMITED',
+        message:
+          'Too many authentication attempts. Please wait 15 minutes and try again.',
+      },
+    });
+  },
 });
 
 router.post(

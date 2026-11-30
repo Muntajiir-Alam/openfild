@@ -1,11 +1,58 @@
+import bcrypt from 'bcrypt';
 import crypto from 'crypto';
-import { AuthResponseDTO, AuthUserDTO, LoginInput, RegisterInput, UserRole } from '@studio/shared-types';
+import { CookieOptions } from 'express';
+import { AuthUserDTO, LoginInput, RegisterInput, UserRole } from '@studio/shared-types';
 import { env } from '../../config/env';
 import { AppError } from '../../shared/middleware/error-handler';
 import { UserDocument, UserModel } from './user.model';
 
-const SCRYPT_KEYLEN = 64;
+export const AUTH_COOKIE_NAME = 'openfild_token';
+const BCRYPT_SALT_ROUNDS = 12;
 const DEV_FALLBACK_JWT_SECRET = 'openfild-local-dev-jwt-secret-change-in-prod';
+
+export interface AuthSessionResult {
+  token: string;
+  user: AuthUserDTO;
+}
+
+export function getAuthCookieOptions(): CookieOptions {
+  return {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: env.NODE_ENV === 'production',
+    path: '/',
+    maxAge: env.JWT_EXPIRES_IN_DAYS * 24 * 60 * 60 * 1000,
+  };
+}
+
+export function getClearAuthCookieOptions(): CookieOptions {
+  return {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: env.NODE_ENV === 'production',
+    path: '/',
+  };
+}
+
+export function parseCookieHeader(cookieHeader?: string): Record<string, string> {
+  if (!cookieHeader) {
+    return {};
+  }
+  const cookies: Record<string, string> = {};
+  for (const part of cookieHeader.split(';')) {
+    const eqIndex = part.indexOf('=');
+    if (eqIndex <= 0) continue;
+    const key = part.slice(0, eqIndex).trim();
+    const rawVal = part.slice(eqIndex + 1).trim();
+    if (!key) continue;
+    try {
+      cookies[key] = decodeURIComponent(rawVal);
+    } catch {
+      cookies[key] = rawVal;
+    }
+  }
+  return cookies;
+}
 
 interface JwtPayload {
   sub: string;
@@ -36,36 +83,15 @@ function base64UrlDecode(input: string): Buffer {
   return Buffer.from(input, 'base64url');
 }
 
-async function scryptAsync(password: string, salt: string): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    crypto.scrypt(password, salt, SCRYPT_KEYLEN, (err, derivedKey) => {
-      if (err) {
-        reject(err);
-        return;
-      }
-      resolve(derivedKey);
-    });
-  });
-}
-
 export async function hashPassword(password: string): Promise<string> {
-  const salt = crypto.randomBytes(16).toString('hex');
-  const derived = await scryptAsync(password, salt);
-  return `${salt}:${derived.toString('hex')}`;
+  return bcrypt.hash(password, BCRYPT_SALT_ROUNDS);
 }
 
 export async function verifyPassword(password: string, storedHash: string): Promise<boolean> {
-  const parts = storedHash.split(':');
-  if (parts.length !== 2 || !parts[0] || !parts[1]) {
+  if (!storedHash) {
     return false;
   }
-  const [salt, hexHash] = parts;
-  const expected = Buffer.from(hexHash, 'hex');
-  const actual = await scryptAsync(password, salt);
-  if (expected.length !== actual.length) {
-    return false;
-  }
-  return crypto.timingSafeEqual(expected, actual);
+  return bcrypt.compare(password, storedHash);
 }
 
 export function signAuthToken(user: AuthUserDTO): string {
@@ -154,23 +180,23 @@ export function toAuthUserDTO(doc: UserDocument): AuthUserDTO {
   };
 }
 
-export async function registerUser(input: RegisterInput): Promise<AuthResponseDTO> {
+export async function registerUser(input: RegisterInput): Promise<AuthSessionResult> {
   const normalizedEmail = input.email.trim().toLowerCase();
   const existing = await UserModel.findOne({ email: normalizedEmail }).lean();
   if (existing) {
     throw new AppError('An account with this email already exists', 409, 'EMAIL_EXISTS');
   }
 
-  const passwordHash = await hashPassword(input.password);
+  const hashedPassword = await hashPassword(input.password);
 
   let created: UserDocument;
   try {
     created = await UserModel.create({
       name: input.name.trim(),
       email: normalizedEmail,
-      passwordHash,
+      password: hashedPassword,
       role: 'creator',
-      lastLoginAt: new Date(),
+      lastLoginAt: null,
     });
   } catch (err) {
     if (typeof err === 'object' && err !== null && 'code' in err && err.code === 11000) {
@@ -184,15 +210,15 @@ export async function registerUser(input: RegisterInput): Promise<AuthResponseDT
   return { token, user };
 }
 
-export async function loginUser(input: LoginInput): Promise<AuthResponseDTO> {
+export async function loginUser(input: LoginInput): Promise<AuthSessionResult> {
   const normalizedEmail = input.email.trim().toLowerCase();
-  const userDoc = await UserModel.findOne({ email: normalizedEmail }).select('+passwordHash');
+  const userDoc = await UserModel.findOne({ email: normalizedEmail }).select('+password');
 
-  if (!userDoc) {
+  if (!userDoc || !userDoc.password) {
     throw new AppError('Invalid email or password', 401, 'INVALID_CREDENTIALS');
   }
 
-  const isMatch = await verifyPassword(input.password, userDoc.passwordHash);
+  const isMatch = await verifyPassword(input.password, userDoc.password);
   if (!isMatch) {
     throw new AppError('Invalid email or password', 401, 'INVALID_CREDENTIALS');
   }

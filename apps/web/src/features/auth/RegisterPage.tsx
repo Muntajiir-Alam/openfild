@@ -12,14 +12,18 @@ import {
 import { useAppDispatch } from '@/app/store';
 import { useRegisterMutation } from './authApi';
 import { extractAuthErrorMessage } from './authErrors';
-import { AuthScreenMode, setCredentials } from './authSlice';
+import { AuthScreenMode, clearCredentials } from './authSlice';
 import { resetWorkspaceSession } from './resetWorkspace';
 
 interface RegisterPageProps {
   onSwitchMode: (mode: AuthScreenMode) => void;
+  onRegistrationSuccess: (email: string) => void;
 }
 
-export function RegisterPage({ onSwitchMode }: RegisterPageProps) {
+export function RegisterPage({
+  onSwitchMode,
+  onRegistrationSuccess,
+}: RegisterPageProps) {
   const dispatch = useAppDispatch();
   const [register, { isLoading }] = useRegisterMutation();
 
@@ -28,6 +32,7 @@ export function RegisterPage({ onSwitchMode }: RegisterPageProps) {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const handleSubmit = async (event: FormEvent) => {
@@ -45,8 +50,8 @@ export function RegisterPage({ onSwitchMode }: RegisterPageProps) {
       setErrorMessage('Please enter a valid email address.');
       return;
     }
-    if (password.length < 6) {
-      setErrorMessage('Password must be at least 6 characters long.');
+    if (password.length < 8) {
+      setErrorMessage('Password must be at least 8 characters long.');
       return;
     }
     if (password !== confirmPassword) {
@@ -55,13 +60,14 @@ export function RegisterPage({ onSwitchMode }: RegisterPageProps) {
     }
 
     try {
-      const auth = await register({
+      await register({
         name: trimmedName,
         email: trimmedEmail,
         password,
       }).unwrap();
+      dispatch(clearCredentials());
       resetWorkspaceSession(dispatch);
-      dispatch(setCredentials(auth));
+      onRegistrationSuccess(trimmedEmail);
     } catch (err) {
       setErrorMessage(
         extractAuthErrorMessage(err, 'Unable to create account. Please try again.'),
@@ -97,7 +103,7 @@ export function RegisterPage({ onSwitchMode }: RegisterPageProps) {
             required
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="Muntajir Alam"
+            placeholder="Your full name"
             className="w-full rounded-xl border border-[#E6EBE8] bg-white py-2.5 pl-10 pr-4 text-sm text-gray-900 shadow-sm outline-none transition placeholder:text-gray-400 focus:border-[#22C55E] focus:ring-2 focus:ring-[#22C55E]/20"
           />
         </div>
@@ -139,10 +145,10 @@ export function RegisterPage({ onSwitchMode }: RegisterPageProps) {
             type={showPassword ? 'text' : 'password'}
             autoComplete="new-password"
             required
-            minLength={6}
+            minLength={8}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            placeholder="Minimum 6 characters"
+            placeholder="Minimum 8 characters"
             className="w-full rounded-xl border border-[#E6EBE8] bg-white py-2.5 pl-10 pr-11 text-sm text-gray-900 shadow-sm outline-none transition placeholder:text-gray-400 focus:border-[#22C55E] focus:ring-2 focus:ring-[#22C55E]/20"
           />
           <button
@@ -167,15 +173,23 @@ export function RegisterPage({ onSwitchMode }: RegisterPageProps) {
           <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
           <input
             id="register-confirm-password"
-            type={showPassword ? 'text' : 'password'}
+            type={showConfirmPassword ? 'text' : 'password'}
             autoComplete="new-password"
             required
-            minLength={6}
+            minLength={8}
             value={confirmPassword}
             onChange={(e) => setConfirmPassword(e.target.value)}
             placeholder="Re-enter your password"
-            className="w-full rounded-xl border border-[#E6EBE8] bg-white py-2.5 pl-10 pr-4 text-sm text-gray-900 shadow-sm outline-none transition placeholder:text-gray-400 focus:border-[#22C55E] focus:ring-2 focus:ring-[#22C55E]/20"
+            className="w-full rounded-xl border border-[#E6EBE8] bg-white py-2.5 pl-10 pr-11 text-sm text-gray-900 shadow-sm outline-none transition placeholder:text-gray-400 focus:border-[#22C55E] focus:ring-2 focus:ring-[#22C55E]/20"
           />
+          <button
+            type="button"
+            onClick={() => setShowConfirmPassword((prev) => !prev)}
+            aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
+            className="absolute right-3 top-1/2 -translate-y-1/2 rounded-lg p-1 text-gray-400 transition hover:text-gray-700"
+          >
+            {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+          </button>
         </div>
       </div>
 

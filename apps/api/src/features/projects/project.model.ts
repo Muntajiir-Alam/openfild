@@ -9,6 +9,7 @@ import {
   AutoPilotState,
   PROJECT_STATUSES,
   PUBLISH_PLATFORMS,
+  ProjectAudioConfig,
   ProjectDTO,
   ProjectStatus,
   PublishPlatform,
@@ -40,6 +41,7 @@ export interface IProject extends Document {
   voiceSpeed: string;
   bgmUrl: string | null;
   bgmVolume: number;
+  audioConfig?: ProjectAudioConfig;
   status: ProjectStatus;
   finalVideoUrl: string | null;
   thumbnailUrl: string | null;
@@ -118,6 +120,10 @@ const projectSchema = new Schema<IProject>(
     voiceSpeed: { type: String, required: true, default: '+5%' },
     bgmUrl: { type: String, default: null },
     bgmVolume: { type: Number, min: 0, max: 1, default: 0.2 },
+    audioConfig: {
+      autoTrimSilence: { type: Boolean, default: true },
+      studioVoiceEq: { type: Boolean, default: true },
+    },
     status: {
       type: String,
       enum: PROJECT_STATUSES,
@@ -185,6 +191,10 @@ export function toProjectDTO(doc: IProject): ProjectDTO {
     voiceSpeed: doc.voiceSpeed ?? '+5%',
     bgmUrl: doc.bgmUrl,
     bgmVolume: doc.bgmVolume,
+    audioConfig: {
+      autoTrimSilence: doc.audioConfig?.autoTrimSilence ?? true,
+      studioVoiceEq: doc.audioConfig?.studioVoiceEq ?? true,
+    },
     status: doc.status,
     finalVideoUrl: doc.finalVideoUrl,
     thumbnailUrl: doc.thumbnailUrl ?? null,

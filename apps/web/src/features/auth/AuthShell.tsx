@@ -54,10 +54,10 @@ export function AuthShell({
             </span>
             <div>
               <span className="block text-lg font-bold tracking-tight text-white">
-                StudioFlow
+                Openfild
               </span>
               <span className="block text-xs font-medium text-gray-400">
-                Openfild AI Video Automation
+                AI Video Automation
               </span>
             </div>
           </div>

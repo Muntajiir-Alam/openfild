@@ -1,13 +1,14 @@
 import { PayloadAction, createSlice } from '@reduxjs/toolkit';
 import { AuthResponseDTO, AuthUserDTO } from '@studio/shared-types';
-import { readStoredAuthToken, writeStoredAuthToken } from './authStorage';
+import { clearLegacyAuthToken } from './authStorage';
 
 export type AuthScreenMode = 'login' | 'register';
+export type AuthSessionStatus = 'checking' | 'authenticated' | 'unauthenticated';
 
 interface AuthState {
-  token: string | null;
   user: AuthUserDTO | null;
   authMode: AuthScreenMode;
+  sessionStatus: AuthSessionStatus;
 }
 
 const initialAuthMode: AuthScreenMode =
@@ -15,10 +16,12 @@ const initialAuthMode: AuthScreenMode =
     ? 'register'
     : 'login';
 
+clearLegacyAuthToken();
+
 const initialState: AuthState = {
-  token: readStoredAuthToken(),
   user: null,
   authMode: initialAuthMode,
+  sessionStatus: 'checking',
 };
 
 const authSlice = createSlice({
@@ -26,20 +29,21 @@ const authSlice = createSlice({
   initialState,
   reducers: {
     setCredentials(state, action: PayloadAction<AuthResponseDTO>) {
-      state.token = action.payload.token;
       state.user = action.payload.user;
-      writeStoredAuthToken(action.payload.token);
+      state.sessionStatus = 'authenticated';
+      clearLegacyAuthToken();
     },
     setAuthUser(state, action: PayloadAction<AuthUserDTO | null>) {
       state.user = action.payload;
+      state.sessionStatus = action.payload ? 'authenticated' : 'unauthenticated';
     },
     setAuthMode(state, action: PayloadAction<AuthScreenMode>) {
       state.authMode = action.payload;
     },
     clearCredentials(state) {
-      state.token = null;
       state.user = null;
-      writeStoredAuthToken(null);
+      state.sessionStatus = 'unauthenticated';
+      clearLegacyAuthToken();
     },
   },
 });

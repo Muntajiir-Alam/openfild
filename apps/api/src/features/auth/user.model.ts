@@ -4,7 +4,7 @@ import { UserRole } from '@studio/shared-types';
 export interface UserDocument extends Document {
   name: string;
   email: string;
-  passwordHash: string;
+  password: string;
   role: UserRole;
   lastLoginAt?: Date | null;
   createdAt: Date;
@@ -28,7 +28,7 @@ const userSchema = new Schema<UserDocument>(
       trim: true,
       index: true,
     },
-    passwordHash: {
+    password: {
       type: String,
       required: true,
       select: false,

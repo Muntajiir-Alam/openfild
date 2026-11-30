@@ -1,19 +1,24 @@
 import {
+  ExtendedTimelineTrackKey,
   SFX_TYPES,
   SceneDTO,
   SfxType,
-  TimelineTrackKey,
 } from '@studio/shared-types';
 import {
   AlertCircle,
   Captions,
   Film,
+  Layers,
+  Loader2,
   Lock,
+  Magnet,
   Mic,
   Music,
+  Music2,
   Plus,
   RefreshCw,
   Sparkles,
+  Trash2,
   Unlock,
   Volume2,
   VolumeX,
@@ -26,15 +31,22 @@ import {
   useAttachMediaToSceneMutation,
   useRegenerateSceneVisualMutation,
 } from '@/features/scenes/scenesApi';
+import { detectBeatsFromAudioUrl } from './beatDetector';
 import {
   addSfxClip,
   clearHighlightedClips,
   removeSfxClip,
+  removeWidgetClip,
   reorderVisualClips,
+  rippleDeleteVisualClip,
+  setBgmBeatFrames,
   setSelectedClipId,
   setSelectedKeyframeOffset,
+  setSelectedWidgetId,
   setZoomLevel,
+  syncCutsToBeats,
   toggleClipLock,
+  toggleMagneticMode,
   toggleTrackLock,
   toggleTrackMute,
   trimVisualClip,
@@ -48,11 +60,12 @@ interface TimelineDockProps {
 }
 
 const TRACK_META: Array<{
-  key: TimelineTrackKey;
+  key: ExtendedTimelineTrackKey;
   label: string;
   icon: typeof Captions;
 }> = [
   { key: 'captions', label: 'Captions', icon: Captions },
+  { key: 'widgets', label: 'Widgets', icon: Layers },
   { key: 'visuals', label: 'Visuals', icon: Film },
   { key: 'voiceover', label: 'Voiceover', icon: Mic },
   { key: 'sfx', label: 'SFX', icon: Sparkles },
@@ -65,6 +78,7 @@ export function TimelineDock({ onSeekFrame, scenes = [], projectId }: TimelineDo
   const currentFrame = useAppSelector((state) => state.timeline.currentFrame);
   const zoomLevel = useAppSelector((state) => state.timeline.zoomLevel);
   const selectedClipId = useAppSelector((state) => state.timeline.selectedClipId);
+  const selectedWidgetId = useAppSelector((state) => state.timeline.selectedWidgetId);
   const highlightedClipIds = useAppSelector(
     (state) => state.timeline.highlightedClipIds,
   );
@@ -95,6 +109,7 @@ export function TimelineDock({ onSeekFrame, scenes = [], projectId }: TimelineDo
   const lanesRef = useRef<HTMLDivElement>(null);
   const [draggedSceneId, setDraggedSceneId] = useState<string | null>(null);
   const [sfxPickerType, setSfxPickerType] = useState<SfxType>('whoosh');
+  const [isBeatSyncing, setIsBeatSyncing] = useState(false);
 
   const fps = present?.fps || 30;
   const pxPerFrame = zoomLevel / fps;
@@ -176,7 +191,55 @@ export function TimelineDock({ onSeekFrame, scenes = [], projectId }: TimelineDo
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          {/* Magnetic Timeline Toggle */}
+          <button
+            type="button"
+            title="Toggle Magnetic Timeline (auto-close gaps on trim or ripple delete)"
+            onClick={() => dispatch(toggleMagneticMode())}
+            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[10px] font-semibold transition ${
+              present.magneticMode !== false
+                ? 'border-[#22C55E]/60 bg-[#22C55E]/15 text-[#22C55E]'
+                : 'border-white/15 bg-[#0C140F] text-gray-400 hover:text-white'
+            }`}
+          >
+            <Magnet className="h-3 w-3" />
+            Magnetic
+          </button>
+
+          {/* 1-Click BGM Beat Sync */}
+          <button
+            type="button"
+            disabled={!present.bgmTrack.url || isBeatSyncing}
+            title={
+              present.bgmTrack.url
+                ? 'Detect BGM beat peaks and snap unlocked cuts to rhythm'
+                : 'Select a BGM track first to enable Beat Sync'
+            }
+            onClick={async () => {
+              if (!present.bgmTrack.url) return;
+              setIsBeatSyncing(true);
+              try {
+                const beats =
+                  present.bgmTrack.beatFrames && present.bgmTrack.beatFrames.length > 0
+                    ? present.bgmTrack.beatFrames
+                    : await detectBeatsFromAudioUrl(present.bgmTrack.url, fps);
+                dispatch(setBgmBeatFrames(beats));
+                dispatch(syncCutsToBeats({ beatFrames: beats, toleranceFrames: 12 }));
+              } finally {
+                setIsBeatSyncing(false);
+              }
+            }}
+            className="inline-flex items-center gap-1 rounded-full border border-[#22C55E]/50 bg-[#0C140F] px-2.5 py-1 text-[10px] font-semibold text-white transition hover:border-[#22C55E] disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {isBeatSyncing ? (
+              <Loader2 className="h-3 w-3 animate-spin text-[#22C55E]" />
+            ) : (
+              <Music2 className="h-3 w-3 text-[#22C55E]" />
+            )}
+            🎵 Beat Sync
+          </button>
+
           {/* Quick SFX Adder */}
           <div className="flex items-center gap-1.5 rounded-full border border-white/10 bg-[#0C140F] px-2 py-1">
             <select
@@ -240,7 +303,10 @@ export function TimelineDock({ onSeekFrame, scenes = [], projectId }: TimelineDo
           </div>
           {TRACK_META.map((track) => {
             const Icon = track.icon;
-            const ctrl = present.trackControls[track.key];
+            const ctrl =
+              (track.key === 'widgets'
+                ? present.trackControls.widgets
+                : present.trackControls[track.key]) ?? { muted: false, locked: false };
             return (
               <div
                 key={track.key}
@@ -374,6 +440,84 @@ export function TimelineDock({ onSeekFrame, scenes = [], projectId }: TimelineDo
               })}
             </div>
 
+            {/* Track 1.5: Motion-Graphics Widgets */}
+            <div className="relative h-12 border-b border-white/5 bg-[#0E1812]">
+              {(present.widgetTrack ?? []).length === 0 ? (
+                <div className="flex h-full items-center px-3 text-[10px] text-gray-500">
+                  No widgets yet — open the Widgets drawer or ask Copilot to add counters, news cards &amp; highlights
+                </div>
+              ) : (
+                (present.widgetTrack ?? []).map((widget) => {
+                  const left = Math.round(widget.startFrame * pxPerFrame);
+                  const width = Math.max(
+                    56,
+                    Math.round(widget.durationInFrames * pxPerFrame) - 3,
+                  );
+                  const isSelected = selectedWidgetId === widget.id;
+                  const widgetsMuted = present.trackControls.widgets?.muted ?? false;
+                  const widgetsLocked = present.trackControls.widgets?.locked ?? false;
+                  const shortLabel =
+                    widget.type === 'ANIMATED_COUNTER'
+                      ? `${widget.props.prefix ?? ''}${widget.props.endValue}${widget.props.suffix ?? ''}`
+                      : widget.type === 'NEWSPAPER_HIGHLIGHT'
+                        ? widget.props.highlightedPhrase
+                        : widget.props.title;
+
+                  return (
+                    <div
+                      key={widget.id}
+                      onClick={() => {
+                        dispatch(setSelectedWidgetId(widget.id));
+                        onSeekFrame(widget.startFrame);
+                      }}
+                      style={{ left: `${left}px`, width: `${width}px` }}
+                      className={`group absolute top-2 flex h-8 cursor-pointer items-center justify-between gap-1 overflow-hidden rounded-full border px-2.5 text-[10px] font-semibold transition ${
+                        widgetsMuted
+                          ? 'border-gray-700 bg-gray-800 text-gray-500 opacity-50'
+                          : isSelected
+                            ? 'border-white bg-[#22C55E] text-[#0C140F] ring-2 ring-white'
+                            : 'border-[#22C55E]/60 bg-[#152019] text-[#22C55E] hover:border-[#22C55E]'
+                      }`}
+                    >
+                      <span className="truncate">{shortLabel}</span>
+                      <div className="flex shrink-0 items-center gap-0.5">
+                        <button
+                          type="button"
+                          title={widget.isLocked ? 'Unlock widget' : 'Lock widget'}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            dispatch(
+                              toggleClipLock({ track: 'widgets', id: widget.id }),
+                            );
+                          }}
+                          className="rounded-full p-0.5 opacity-75 hover:opacity-100"
+                        >
+                          {widget.isLocked ? (
+                            <Lock className="h-2.5 w-2.5" />
+                          ) : (
+                            <Unlock className="h-2.5 w-2.5" />
+                          )}
+                        </button>
+                        {!widgetsLocked && !widget.isLocked && (
+                          <button
+                            type="button"
+                            aria-label="Remove widget"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              dispatch(removeWidgetClip(widget.id));
+                            }}
+                            className="rounded-full p-0.5 opacity-75 hover:opacity-100"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
             {/* Track 2: Visuals (Filmstrip + Drag Reorder + Edge Trim + Keyframes + Lock) */}
             <div className="relative h-12 border-b border-white/5 bg-[#0E1812]">
               {present.visualTrack.map((clip) => {
@@ -480,35 +624,53 @@ export function TimelineDock({ onSeekFrame, scenes = [], projectId }: TimelineDo
                         <span className="truncate text-[10px] font-semibold text-white">
                           S{clip.orderIndex} · {isFailed ? 'Failed' : clip.cameraMotion}
                         </span>
-                        <button
-                          type="button"
-                          title={
-                            clip.isLocked
-                              ? 'Unlock clip for AI Copilot'
-                              : hasManualEdits
-                                ? `Lock clip (${clip.manuallyEditedFields?.join(', ')} edited)`
-                                : 'Lock clip from AI edits'
-                          }
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            dispatch(
-                              toggleClipLock({ track: 'visuals', id: clip.sceneId }),
-                            );
-                          }}
-                          className={`shrink-0 rounded p-0.5 transition ${
-                            clip.isLocked
-                              ? 'bg-[#22C55E]/20 text-[#22C55E]'
-                              : hasManualEdits
-                                ? 'text-amber-300 opacity-85 hover:opacity-100'
-                                : 'text-gray-400 opacity-0 group-hover:opacity-100 hover:text-white'
-                          }`}
-                        >
-                          {clip.isLocked ? (
-                            <Lock className="h-2.5 w-2.5" />
-                          ) : (
-                            <Unlock className="h-2.5 w-2.5" />
-                          )}
-                        </button>
+                        <div className="flex shrink-0 items-center gap-0.5">
+                          {!clip.isLocked &&
+                            !present.trackControls.visuals.locked &&
+                            present.visualTrack.length > 1 && (
+                              <button
+                                type="button"
+                                title="Ripple delete clip"
+                                aria-label={`Ripple delete Scene ${clip.orderIndex}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  dispatch(rippleDeleteVisualClip(clip.sceneId));
+                                }}
+                                className="rounded p-0.5 text-gray-400 opacity-0 transition hover:bg-red-500/20 hover:text-red-400 group-hover:opacity-100"
+                              >
+                                <Trash2 className="h-2.5 w-2.5" />
+                              </button>
+                            )}
+                          <button
+                            type="button"
+                            title={
+                              clip.isLocked
+                                ? 'Unlock clip for AI Copilot'
+                                : hasManualEdits
+                                  ? `Lock clip (${clip.manuallyEditedFields?.join(', ')} edited)`
+                                  : 'Lock clip from AI edits'
+                            }
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              dispatch(
+                                toggleClipLock({ track: 'visuals', id: clip.sceneId }),
+                              );
+                            }}
+                            className={`shrink-0 rounded p-0.5 transition ${
+                              clip.isLocked
+                                ? 'bg-[#22C55E]/20 text-[#22C55E]'
+                                : hasManualEdits
+                                  ? 'text-amber-300 opacity-85 hover:opacity-100'
+                                  : 'text-gray-400 opacity-0 group-hover:opacity-100 hover:text-white'
+                            }`}
+                          >
+                            {clip.isLocked ? (
+                              <Lock className="h-2.5 w-2.5" />
+                            ) : (
+                              <Unlock className="h-2.5 w-2.5" />
+                            )}
+                          </button>
+                        </div>
                       </div>
                       {isFailed && projectId ? (
                         <button
@@ -529,6 +691,10 @@ export function TimelineDock({ onSeekFrame, scenes = [], projectId }: TimelineDo
                       ) : (
                         <span className="font-mono text-[9px] text-[#22C55E]">
                           {(clip.durationInFrames / fps).toFixed(1)}s
+                          {clip.layoutMode && clip.layoutMode !== 'full'
+                            ? ` · ${clip.layoutMode === 'split_vertical' ? 'T/B' : 'L/R'}`
+                            : ''}
+                          {clip.foregroundCutout ? ' · 2.5D' : ''}
                           {clip.keyframes && clip.keyframes.length > 0
                             ? ` · ${clip.keyframes.length}◆`
                             : ''}
@@ -668,21 +834,38 @@ export function TimelineDock({ onSeekFrame, scenes = [], projectId }: TimelineDo
               })}
             </div>
 
-            {/* Track 5: Full-length Soft Sage BGM Bar */}
+            {/* Track 5: Full-length Soft Sage BGM Bar + Beat Tick Markers */}
             <div className="relative h-12 bg-[#0C140F]">
               <div
                 style={{ width: `${Math.max(120, Math.round(totalFrames * pxPerFrame))}px` }}
-                className={`absolute left-0 top-2 flex h-8 items-center justify-between rounded-xl px-3 text-[11px] font-semibold transition ${
+                className={`relative left-0 top-2 flex h-8 items-center justify-between overflow-hidden rounded-xl px-3 text-[11px] font-semibold transition ${
                   present.trackControls.bgm.muted || !present.bgmTrack.url
                     ? 'border border-dashed border-white/15 bg-white/5 text-gray-500'
                     : 'bg-[#DCEADF] text-[#15803D]'
                 }`}
               >
-                <span className="truncate">
+                <span className="relative z-10 truncate">
                   {present.bgmTrack.url
-                    ? `BGM · ${present.bgmTrack.url.split('/').pop()} (${Math.round(present.bgmTrack.volume * 100)}%)`
+                    ? `BGM · ${present.bgmTrack.url.split('/').pop()} (${Math.round(present.bgmTrack.volume * 100)}%)${
+                        present.bgmTrack.beatFrames?.length
+                          ? ` · ${present.bgmTrack.beatFrames.length} beats`
+                          : ''
+                      }`
                     : 'No BGM Selected (configure in Audio Mixer below)'}
                 </span>
+
+                {(present.bgmTrack.beatFrames ?? []).map((beatFrame, bIdx) => {
+                  if (beatFrame > totalFrames) return null;
+                  const beatLeftPx = Math.round(beatFrame * pxPerFrame);
+                  return (
+                    <span
+                      key={`beat-${beatFrame}-${bIdx}`}
+                      title={`Beat @ ${(beatFrame / fps).toFixed(2)}s`}
+                      style={{ left: `${beatLeftPx}px` }}
+                      className="pointer-events-none absolute top-0 bottom-0 w-px bg-[#22C55E]/70"
+                    />
+                  );
+                })}
               </div>
             </div>
 

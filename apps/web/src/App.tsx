@@ -20,8 +20,8 @@ import { TopBar } from './shared/ui/TopBar';
 
 export function App() {
   const dispatch = useAppDispatch();
-  const token = useAppSelector((state) => state.auth.token);
   const authUser = useAppSelector((state) => state.auth.user);
+  const sessionStatus = useAppSelector((state) => state.auth.sessionStatus);
   const activeProjectId = useAppSelector((state) => state.projects.activeProjectId);
   const activeView = useAppSelector((state) => state.projects.activeView);
 
@@ -30,7 +30,7 @@ export function App() {
     isLoading: isVerifyingSession,
     isError: isSessionInvalid,
   } = useGetMeQuery(undefined, {
-    skip: !token,
+    skip: sessionStatus !== 'checking',
   });
 
   useEffect(() => {
@@ -40,35 +40,30 @@ export function App() {
   }, [dispatch, meData]);
 
   useEffect(() => {
-    if (token && isSessionInvalid) {
+    if (sessionStatus === 'checking' && isSessionInvalid) {
       dispatch(clearCredentials());
       resetWorkspaceSession(dispatch);
     }
-  }, [dispatch, isSessionInvalid, token]);
+  }, [dispatch, isSessionInvalid, sessionStatus]);
 
   const effectiveUser = authUser ?? meData ?? null;
 
   useEffect(() => {
     if (
-      token &&
       effectiveUser &&
       (window.location.pathname === '/login' || window.location.pathname === '/register')
     ) {
       window.history.replaceState({}, '', '/');
     }
-  }, [effectiveUser, token]);
+  }, [effectiveUser]);
 
-  if (!token) {
-    return <AuthView />;
-  }
-
-  if (!effectiveUser && isVerifyingSession) {
+  if (!effectiveUser && (sessionStatus === 'checking' || isVerifyingSession)) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#0B120D] text-white">
         <div className="flex items-center gap-3 rounded-2xl border border-white/10 bg-[#152019] px-5 py-3.5 shadow-xl">
           <Loader2 className="h-5 w-5 animate-spin text-[#22C55E]" />
           <span className="text-sm font-medium text-gray-200">
-            Restoring your StudioFlow session...
+            Restoring your Openfild session...
           </span>
         </div>
       </div>

@@ -66,6 +66,12 @@ export const updateAudioSettingsBodySchema = z.object({
     .optional()
     .transform((val) => (val === '' ? null : val)),
   bgmVolume: z.number().min(0).max(1).optional(),
+  audioConfig: z
+    .object({
+      autoTrimSilence: z.boolean().optional(),
+      studioVoiceEq: z.boolean().optional(),
+    })
+    .optional(),
 });
 
 export const startAutoPilotBodySchema = z.object({

@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useAppDispatch, useAppSelector } from '@/app/store';
 import { AuthShell } from './AuthShell';
 import { AuthScreenMode, setAuthMode } from './authSlice';
@@ -8,6 +8,10 @@ import { RegisterPage } from './RegisterPage';
 export function AuthView() {
   const dispatch = useAppDispatch();
   const authMode = useAppSelector((state) => state.auth.authMode);
+  const [loginNotice, setLoginNotice] = useState<{
+    email?: string;
+    message: string;
+  } | null>(null);
 
   useEffect(() => {
     const handlePopState = () => {
@@ -22,10 +26,27 @@ export function AuthView() {
 
   const handleSwitchMode = useCallback(
     (nextMode: AuthScreenMode) => {
+      if (nextMode === 'register') {
+        setLoginNotice(null);
+      }
       dispatch(setAuthMode(nextMode));
       const targetPath = nextMode === 'register' ? '/register' : '/login';
       if (window.location.pathname !== targetPath) {
         window.history.pushState({}, '', targetPath);
+      }
+    },
+    [dispatch],
+  );
+
+  const handleRegistrationSuccess = useCallback(
+    (registeredEmail: string) => {
+      setLoginNotice({
+        email: registeredEmail,
+        message: 'Account created successfully! Please sign in to continue.',
+      });
+      dispatch(setAuthMode('login'));
+      if (window.location.pathname !== '/login') {
+        window.history.pushState({}, '', '/login');
       }
     },
     [dispatch],
@@ -43,9 +64,16 @@ export function AuthView() {
       }
     >
       {authMode === 'login' ? (
-        <LoginPage onSwitchMode={handleSwitchMode} />
+        <LoginPage
+          onSwitchMode={handleSwitchMode}
+          initialEmail={loginNotice?.email}
+          noticeMessage={loginNotice?.message ?? null}
+        />
       ) : (
-        <RegisterPage onSwitchMode={handleSwitchMode} />
+        <RegisterPage
+          onSwitchMode={handleSwitchMode}
+          onRegistrationSuccess={handleRegistrationSuccess}
+        />
       )}
     </AuthShell>
   );

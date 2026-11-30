@@ -1,16 +1,20 @@
+import { AuthResponseDTO } from '@studio/shared-types';
 import { Response } from 'express';
 import { sendSuccess } from '../../shared/utils/http';
 import { AuthenticatedRequest } from './auth.middleware';
 import * as authService from './auth.service';
 
 export async function register(req: AuthenticatedRequest, res: Response): Promise<void> {
-  const result = await authService.registerUser(req.body);
-  sendSuccess(res, result, 201);
+  const { user } = await authService.registerUser(req.body);
+  const payload: AuthResponseDTO = { user };
+  sendSuccess(res, payload, 201);
 }
 
 export async function login(req: AuthenticatedRequest, res: Response): Promise<void> {
-  const result = await authService.loginUser(req.body);
-  sendSuccess(res, result, 200);
+  const { token, user } = await authService.loginUser(req.body);
+  res.cookie(authService.AUTH_COOKIE_NAME, token, authService.getAuthCookieOptions());
+  const payload: AuthResponseDTO = { user };
+  sendSuccess(res, payload, 200);
 }
 
 export async function me(req: AuthenticatedRequest, res: Response): Promise<void> {
@@ -28,5 +32,6 @@ export async function me(req: AuthenticatedRequest, res: Response): Promise<void
 }
 
 export async function logout(_req: AuthenticatedRequest, res: Response): Promise<void> {
+  res.clearCookie(authService.AUTH_COOKIE_NAME, authService.getClearAuthCookieOptions());
   sendSuccess(res, { loggedOut: true }, 200);
 }

@@ -1,6 +1,5 @@
 import { PublishPlatform, SocialAccountDTO } from '@studio/shared-types';
 import { CheckCircle2, Link2, Unplug, Youtube } from 'lucide-react';
-import { useAppSelector } from '@/app/store';
 import {
   useDisconnectSocialAccountMutation,
   useGetSocialAccountsQuery,
@@ -41,7 +40,6 @@ const PLATFORM_CARDS: PlatformCardMeta[] = [
 ];
 
 export function PlatformConnect() {
-  const token = useAppSelector((state) => state.auth.token);
   const { data: accounts = [], isLoading } = useGetSocialAccountsQuery();
   const [disconnectAccount, { isLoading: isDisconnecting }] =
     useDisconnectSocialAccountMutation();
@@ -140,11 +138,7 @@ export function PlatformConnect() {
                     </button>
                   ) : (
                     <a
-                      href={
-                        token
-                          ? `${card.authPath}?token=${encodeURIComponent(token)}`
-                          : card.authPath
-                      }
+                      href={card.authPath}
                       className="inline-flex w-full items-center justify-center gap-1.5 rounded-full bg-[#0F1712] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#1C2A21]"
                     >
                       <Link2 className="h-3.5 w-3.5 text-[#22C55E]" />
