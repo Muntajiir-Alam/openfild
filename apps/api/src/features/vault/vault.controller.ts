@@ -3,6 +3,7 @@ import { sendSuccess } from '../../shared/utils/http';
 import {
   CreateBrandKitBody,
   CreateCharacterBody,
+  CreateIngredientBody,
   UpdateBrandKitBody,
   UpdateCharacterBody,
 } from './vault.schema';
@@ -67,5 +68,23 @@ export async function uploadBrandKitLogo(req: Request, res: Response): Promise<v
     req.params.id as string,
     req.file,
   );
+  sendSuccess(res, data);
+}
+
+export async function listIngredients(_req: Request, res: Response): Promise<void> {
+  const data = await vaultService.listIngredients();
+  sendSuccess(res, data);
+}
+
+export async function createIngredient(req: Request, res: Response): Promise<void> {
+  const data = await vaultService.createIngredient(
+    req.body as CreateIngredientBody,
+    req.file,
+  );
+  sendSuccess(res, data, 201);
+}
+
+export async function deleteIngredient(req: Request, res: Response): Promise<void> {
+  const data = await vaultService.deleteIngredient(req.params.id as string);
   sendSuccess(res, data);
 }

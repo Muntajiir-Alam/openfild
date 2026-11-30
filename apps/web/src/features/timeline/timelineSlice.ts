@@ -1,22 +1,52 @@
 import { PayloadAction, createSlice } from '@reduxjs/toolkit';
 import {
+  BgmTrackConfig,
   CameraMotion,
   CaptionStyleConfig,
+  CaptionTemplateId,
+  ClipKeyframe,
   ClipTransition,
+  MediaType,
   ProjectDTO,
   SceneDTO,
   SfxType,
   TimelineAction,
   TimelineState,
   TimelineTrackKey,
+  VisualEffectsConfig,
   WordTimestamp,
 } from '@studio/shared-types';
 import { DEFAULT_CAPTION_STYLE, VIDEO_FPS } from '@studio/video-engine/browser';
+
+export type TimelineActionInversePatch =
+  | { kind: 'VISUAL_MOTION'; sceneId: string; prevMotion: CameraMotion }
+  | { kind: 'VISUAL_DURATION'; sceneId: string; prevDurationInFrames: number }
+  | { kind: 'VISUAL_ORDER'; prevOrderedSceneIds: string[] }
+  | { kind: 'REMOVE_ADDED_SFX'; sfxId: string }
+  | { kind: 'CAPTION_STYLE'; prevStyle: CaptionStyleConfig }
+  | { kind: 'BGM_TRACK'; prevBgmTrack: BgmTrackConfig }
+  | { kind: 'VISUAL_PROMPT'; sceneId: string; prevVisualPrompt?: string }
+  | { kind: 'VISUAL_EFFECTS'; prevVisualEffects?: VisualEffectsConfig }
+  | {
+      kind: 'CAPTION_TEMPLATE';
+      sceneId?: string;
+      prevTemplate?: CaptionTemplateId | null;
+    }
+  | { kind: 'CLIP_KEYFRAMES'; sceneId: string; prevKeyframes?: ClipKeyframe[] };
+
+export interface AgentActionRecord {
+  id: string;
+  action: TimelineAction;
+  skippedLocked?: boolean;
+  reverted?: boolean;
+  inversePatch?: TimelineActionInversePatch;
+}
 
 export interface AgentBatchRecord {
   id: string;
   summary: string;
   actions: TimelineAction[];
+  actionRecords: AgentActionRecord[];
   timestamp: string;
 }
 
@@ -31,6 +61,8 @@ interface TimelineEditorReduxState {
   isPlaying: boolean;
   zoomLevel: number; // pixels per second (default 72)
   selectedClipId: string | null;
+  selectedKeyframeOffset: number | null;
+  highlightedClipIds: string[];
   mutationVersion: number;
   saveStatus: TimelineSaveStatus;
   saveErrorMessage: string | null;
@@ -48,6 +80,29 @@ const DEFAULT_TRACK_CONTROLS: TimelineState['trackControls'] = {
 
 function cloneTimeline(state: TimelineState): TimelineState {
   return JSON.parse(JSON.stringify(state)) as TimelineState;
+}
+
+function appendEditedFields(
+  existing: string[] | undefined,
+  fields: string[],
+): string[] {
+  return Array.from(new Set([...(existing ?? []), ...fields]));
+}
+
+function isExplicitLockOverride(
+  instructionText: string | undefined,
+  sceneNumber: number,
+  sceneId: string,
+): boolean {
+  if (!instructionText) return false;
+  const lower = instructionText.toLowerCase();
+  const hasOverridePhrase =
+    /(even if locked|override|force|unlock|ignore lock)/i.test(lower);
+  if (!hasOverridePhrase) return false;
+  return (
+    new RegExp(`\\bscene\\s*#?${sceneNumber}\\b`, 'i').test(lower) ||
+    lower.includes(sceneId.toLowerCase())
+  );
 }
 
 export function recalculateTrackLayout(state: TimelineState): TimelineState {
@@ -90,6 +145,9 @@ export function recalculateTrackLayout(state: TimelineState): TimelineState {
       durationInFrames: vClip.durationInFrames,
       wordTimestamps: existing?.wordTimestamps ?? [],
       text: existing?.text ?? '',
+      captionTemplate: existing?.captionTemplate,
+      isLocked: existing?.isLocked,
+      manuallyEditedFields: existing?.manuallyEditedFields,
     };
   });
 
@@ -112,7 +170,6 @@ export function buildTimelineFromProject(
   const fps = project.timeline?.fps || VIDEO_FPS;
   const sceneById = new Map(scenes.map((s) => [s.id, s]));
 
-  // Preserve custom saved scene ordering if valid
   const savedOrderIds = project.timeline?.visualTrack?.map((v) => v.sceneId) ?? [];
   const orderedScenes: SceneDTO[] = [];
   const seenIds = new Set<string>();
@@ -137,6 +194,9 @@ export function buildTimelineFromProject(
   const savedAudioByScene = new Map(
     (project.timeline?.audioTrack ?? []).map((a) => [a.sceneId, a]),
   );
+  const savedCaptionByScene = new Map(
+    (project.timeline?.captionTrack?.segments ?? []).map((c) => [c.sceneId, c]),
+  );
 
   const visualTrack = orderedScenes.map((scene, idx) => {
     const savedV = savedVisualByScene.get(scene.id);
@@ -152,9 +212,13 @@ export function buildTimelineFromProject(
       startFrame: 0,
       durationInFrames: savedV?.durationInFrames ?? computedFrames,
       mediaUrl: scene.mediaUrl,
+      mediaType: scene.mediaType ?? savedV?.mediaType ?? 'image',
       cameraMotion: savedV?.cameraMotion ?? scene.cameraMotion ?? 'static',
       transition: savedV?.transition ?? ('crossfade' as ClipTransition),
       visualPrompt: scene.visualPrompt,
+      keyframes: savedV?.keyframes,
+      isLocked: savedV?.isLocked,
+      manuallyEditedFields: savedV?.manuallyEditedFields,
     };
   });
 
@@ -171,16 +235,22 @@ export function buildTimelineFromProject(
     };
   });
 
-  const segments = orderedScenes.map((scene, idx) => ({
-    id: `cap_${scene.id}`,
-    sceneId: scene.id,
-    startFrame: 0,
-    durationInFrames: visualTrack[idx]!.durationInFrames,
-    wordTimestamps: Array.isArray(scene.wordTimestamps)
-      ? (scene.wordTimestamps as WordTimestamp[])
-      : [],
-    text: scene.narrationText,
-  }));
+  const segments = orderedScenes.map((scene, idx) => {
+    const savedC = savedCaptionByScene.get(scene.id);
+    return {
+      id: savedC?.id ?? `cap_${scene.id}`,
+      sceneId: scene.id,
+      startFrame: 0,
+      durationInFrames: visualTrack[idx]!.durationInFrames,
+      wordTimestamps: Array.isArray(scene.wordTimestamps)
+        ? (scene.wordTimestamps as WordTimestamp[])
+        : [],
+      text: scene.narrationText,
+      captionTemplate: savedC?.captionTemplate,
+      isLocked: savedC?.isLocked,
+      manuallyEditedFields: savedC?.manuallyEditedFields,
+    };
+  });
 
   const raw: TimelineState = {
     fps,
@@ -226,6 +296,8 @@ const initialState: TimelineEditorReduxState = {
   isPlaying: false,
   zoomLevel: 72,
   selectedClipId: null,
+  selectedKeyframeOffset: null,
+  highlightedClipIds: [],
   mutationVersion: 0,
   saveStatus: 'idle',
   saveErrorMessage: null,
@@ -253,6 +325,8 @@ const timelineSlice = createSlice({
         state.currentFrame = 0;
         state.isPlaying = false;
         state.selectedClipId = built.visualTrack[0]?.sceneId ?? null;
+        state.selectedKeyframeOffset = null;
+        state.highlightedClipIds = [];
         state.saveStatus = 'idle';
         state.saveErrorMessage = null;
         state.lastAgentBatch = null;
@@ -260,7 +334,6 @@ const timelineSlice = createSlice({
         return;
       }
 
-      // Sync fresh generated assets (mediaUrl/audioUrl/wordTimestamps) without wiping local edits
       const sceneMap = new Map(scenes.map((s) => [s.id, s]));
       state.present = recalculateTrackLayout({
         ...state.present,
@@ -271,6 +344,7 @@ const timelineSlice = createSlice({
             ? {
                 ...v,
                 mediaUrl: fresh.mediaUrl,
+                mediaType: fresh.mediaType ?? v.mediaType ?? 'image',
                 visualPrompt: fresh.visualPrompt,
               }
             : v;
@@ -317,6 +391,15 @@ const timelineSlice = createSlice({
 
     setSelectedClipId(state, action: PayloadAction<string | null>) {
       state.selectedClipId = action.payload;
+      state.selectedKeyframeOffset = null;
+    },
+
+    setSelectedKeyframeOffset(state, action: PayloadAction<number | null>) {
+      state.selectedKeyframeOffset = action.payload;
+    },
+
+    clearHighlightedClips(state) {
+      state.highlightedClipIds = [];
     },
 
     setSaveStatus(
@@ -327,6 +410,29 @@ const timelineSlice = createSlice({
       state.saveErrorMessage = action.payload.errorMessage ?? null;
     },
 
+    toggleClipLock(
+      state,
+      action: PayloadAction<{ track: 'visuals' | 'captions' | 'sfx'; id: string }>,
+    ) {
+      if (!state.present) return;
+      const next = cloneTimeline(state.present);
+      const { track, id } = action.payload;
+      if (track === 'visuals') {
+        next.visualTrack = next.visualTrack.map((c) =>
+          c.sceneId === id ? { ...c, isLocked: !c.isLocked } : c,
+        );
+      } else if (track === 'captions') {
+        next.captionTrack.segments = next.captionTrack.segments.map((s) =>
+          s.sceneId === id ? { ...s, isLocked: !s.isLocked } : s,
+        );
+      } else {
+        next.sfxTrack = next.sfxTrack.map((s) =>
+          s.id === id ? { ...s, isLocked: !s.isLocked } : s,
+        );
+      }
+      pushUndoSnapshot(state, next);
+    },
+
     updateVisualClip(
       state,
       action: PayloadAction<{
@@ -335,13 +441,49 @@ const timelineSlice = createSlice({
         transition?: ClipTransition;
         durationInFrames?: number;
         visualPrompt?: string;
+        mediaUrl?: string;
+        mediaType?: MediaType;
       }>,
     ) {
       if (!state.present || state.present.trackControls.visuals.locked) return;
       const { sceneId, ...updates } = action.payload;
+      const editedKeys = Object.keys(updates).filter(
+        (k) => updates[k as keyof typeof updates] !== undefined,
+      );
       const next = cloneTimeline(state.present);
       next.visualTrack = next.visualTrack.map((clip) =>
-        clip.sceneId === sceneId ? { ...clip, ...updates } : clip,
+        clip.sceneId === sceneId
+          ? {
+              ...clip,
+              ...updates,
+              manuallyEditedFields: appendEditedFields(
+                clip.manuallyEditedFields,
+                editedKeys,
+              ),
+            }
+          : clip,
+      );
+      pushUndoSnapshot(state, next);
+    },
+
+    setClipKeyframes(
+      state,
+      action: PayloadAction<{ sceneId: string; keyframes: ClipKeyframe[] }>,
+    ) {
+      if (!state.present || state.present.trackControls.visuals.locked) return;
+      const { sceneId, keyframes } = action.payload;
+      const normalized = [...keyframes].sort((a, b) => a.frameOffset - b.frameOffset);
+      const next = cloneTimeline(state.present);
+      next.visualTrack = next.visualTrack.map((clip) =>
+        clip.sceneId === sceneId
+          ? {
+              ...clip,
+              keyframes: normalized,
+              manuallyEditedFields: appendEditedFields(clip.manuallyEditedFields, [
+                'keyframes',
+              ]),
+            }
+          : clip,
       );
       pushUndoSnapshot(state, next);
     },
@@ -353,10 +495,21 @@ const timelineSlice = createSlice({
       if (!state.present || state.present.trackControls.visuals.locked) return;
       const { sceneId, durationInFrames } = action.payload;
       const minFrames = state.present.fps || 30;
-      const clampedFrames = Math.max(minFrames, Math.min(minFrames * 60, Math.round(durationInFrames)));
+      const clampedFrames = Math.max(
+        minFrames,
+        Math.min(minFrames * 60, Math.round(durationInFrames)),
+      );
       const next = cloneTimeline(state.present);
       next.visualTrack = next.visualTrack.map((clip) =>
-        clip.sceneId === sceneId ? { ...clip, durationInFrames: clampedFrames } : clip,
+        clip.sceneId === sceneId
+          ? {
+              ...clip,
+              durationInFrames: clampedFrames,
+              manuallyEditedFields: appendEditedFields(clip.manuallyEditedFields, [
+                'durationInFrames',
+              ]),
+            }
+          : clip,
       );
       pushUndoSnapshot(state, next);
     },
@@ -398,7 +551,15 @@ const timelineSlice = createSlice({
       );
       if (narrationText !== undefined) {
         next.captionTrack.segments = next.captionTrack.segments.map((seg) =>
-          seg.sceneId === sceneId ? { ...seg, text: narrationText } : seg,
+          seg.sceneId === sceneId
+            ? {
+                ...seg,
+                text: narrationText,
+                manuallyEditedFields: appendEditedFields(seg.manuallyEditedFields, [
+                  'text',
+                ]),
+              }
+            : seg,
         );
       }
       pushUndoSnapshot(state, next);
@@ -411,6 +572,37 @@ const timelineSlice = createSlice({
         ...next.captionTrack.style,
         ...action.payload,
       };
+      pushUndoSnapshot(state, next);
+    },
+
+    setCaptionTemplate(
+      state,
+      action: PayloadAction<{
+        templateId: CaptionTemplateId | null;
+        sceneId?: string;
+      }>,
+    ) {
+      if (!state.present || state.present.trackControls.captions.locked) return;
+      const { templateId, sceneId } = action.payload;
+      const next = cloneTimeline(state.present);
+      if (sceneId) {
+        next.captionTrack.segments = next.captionTrack.segments.map((seg) =>
+          seg.sceneId === sceneId
+            ? {
+                ...seg,
+                captionTemplate: templateId,
+                manuallyEditedFields: appendEditedFields(seg.manuallyEditedFields, [
+                  'captionTemplate',
+                ]),
+              }
+            : seg,
+        );
+      } else {
+        next.captionTrack.style = {
+          ...next.captionTrack.style,
+          captionTemplate: templateId,
+        };
+      }
       pushUndoSnapshot(state, next);
     },
 
@@ -431,6 +623,7 @@ const timelineSlice = createSlice({
         frame: Math.max(0, Math.round(action.payload.frame)),
         sceneId: action.payload.sceneId,
         volume: action.payload.volume ?? 0.65,
+        manuallyEditedFields: ['frame', 'sfxType'],
       });
       pushUndoSnapshot(state, next);
     },
@@ -473,29 +666,100 @@ const timelineSlice = createSlice({
 
     applyAgentActions(
       state,
-      action: PayloadAction<{ summary: string; actions: TimelineAction[] }>,
+      action: PayloadAction<{
+        summary: string;
+        actions: TimelineAction[];
+        instructionText?: string;
+      }>,
     ) {
       if (!state.present) return;
       let next = cloneTimeline(state.present);
       const fps = next.fps || VIDEO_FPS;
+      const modifiedSceneIds = new Set<string>();
+      const actionRecords: AgentActionRecord[] = [];
 
-      for (const act of action.payload.actions) {
+      const sceneNumById = new Map(
+        next.visualTrack.map((c, idx) => [c.sceneId, idx + 1]),
+      );
+
+      action.payload.actions.forEach((act, idx) => {
+        const recordId = `act_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 5)}`;
+
+        if ('sceneId' in act && act.sceneId) {
+          const vClip = next.visualTrack.find((v) => v.sceneId === act.sceneId);
+          const cSeg = next.captionTrack.segments.find(
+            (c) => c.sceneId === act.sceneId,
+          );
+          const isCaptionOnly = act.type === 'SET_CAPTION_TEMPLATE';
+          const isLocked = isCaptionOnly
+            ? Boolean(cSeg?.isLocked || vClip?.isLocked)
+            : Boolean(vClip?.isLocked);
+          const sceneNumber = sceneNumById.get(act.sceneId) ?? 0;
+
+          if (
+            isLocked &&
+            !isExplicitLockOverride(
+              action.payload.instructionText,
+              sceneNumber,
+              act.sceneId,
+            )
+          ) {
+            actionRecords.push({
+              id: recordId,
+              action: act,
+              skippedLocked: true,
+              reverted: false,
+            });
+            return;
+          }
+        }
+
         switch (act.type) {
           case 'UPDATE_SCENE_MOTION': {
+            const target = next.visualTrack.find((v) => v.sceneId === act.sceneId);
+            if (!target) break;
+            const prevMotion = target.cameraMotion;
             next.visualTrack = next.visualTrack.map((v) =>
               v.sceneId === act.sceneId ? { ...v, cameraMotion: act.cameraMotion } : v,
             );
+            modifiedSceneIds.add(act.sceneId);
+            actionRecords.push({
+              id: recordId,
+              action: act,
+              inversePatch: {
+                kind: 'VISUAL_MOTION',
+                sceneId: act.sceneId,
+                prevMotion,
+              },
+            });
             break;
           }
           case 'TRIM_SCENE': {
-            const targetFrames = Math.max(fps, Math.round((act.durationMs / 1000) * fps));
+            const target = next.visualTrack.find((v) => v.sceneId === act.sceneId);
+            if (!target) break;
+            const prevDurationInFrames = target.durationInFrames;
+            const targetFrames = Math.max(
+              fps,
+              Math.round((act.durationMs / 1000) * fps),
+            );
             next.visualTrack = next.visualTrack.map((v) =>
               v.sceneId === act.sceneId ? { ...v, durationInFrames: targetFrames } : v,
             );
             next = recalculateTrackLayout(next);
+            modifiedSceneIds.add(act.sceneId);
+            actionRecords.push({
+              id: recordId,
+              action: act,
+              inversePatch: {
+                kind: 'VISUAL_DURATION',
+                sceneId: act.sceneId,
+                prevDurationInFrames,
+              },
+            });
             break;
           }
           case 'REORDER_SCENES': {
+            const prevOrderedSceneIds = next.visualTrack.map((v) => v.sceneId);
             const byId = new Map(next.visualTrack.map((v) => [v.sceneId, v]));
             const reordered = act.orderedSceneIds
               .map((id) => byId.get(id))
@@ -507,6 +771,15 @@ const timelineSlice = createSlice({
             }
             next.visualTrack = reordered;
             next = recalculateTrackLayout(next);
+            reordered.forEach((c) => modifiedSceneIds.add(c.sceneId));
+            actionRecords.push({
+              id: recordId,
+              action: act,
+              inversePatch: {
+                kind: 'VISUAL_ORDER',
+                prevOrderedSceneIds,
+              },
+            });
             break;
           }
           case 'ADD_SFX': {
@@ -514,16 +787,27 @@ const timelineSlice = createSlice({
             const targetClip = next.visualTrack.find((v) => v.sceneId === act.sceneId);
             const baseFrame = targetClip?.startFrame ?? 0;
             const offsetFrames = Math.round(((act.offsetMs ?? 0) / 1000) * fps);
+            const sfxId = `sfx_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
             next.sfxTrack.push({
-              id: `sfx_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              id: sfxId,
               sceneId: act.sceneId,
               frame: Math.max(0, baseFrame + offsetFrames),
               sfxType: act.sfxType,
               volume: 0.7,
             });
+            modifiedSceneIds.add(act.sceneId);
+            actionRecords.push({
+              id: recordId,
+              action: act,
+              inversePatch: {
+                kind: 'REMOVE_ADDED_SFX',
+                sfxId,
+              },
+            });
             break;
           }
           case 'UPDATE_CAPTION_STYLE': {
+            const prevStyle = { ...next.captionTrack.style };
             next.captionTrack.style = {
               ...next.captionTrack.style,
               ...(act.highlightColor !== undefined
@@ -535,20 +819,49 @@ const timelineSlice = createSlice({
               ...(act.position !== undefined ? { position: act.position } : {}),
               ...(act.font !== undefined ? { font: act.font } : {}),
             };
+            actionRecords.push({
+              id: recordId,
+              action: act,
+              inversePatch: {
+                kind: 'CAPTION_STYLE',
+                prevStyle,
+              },
+            });
             break;
           }
           case 'UPDATE_BGM': {
+            const prevBgmTrack = { ...next.bgmTrack };
             next.bgmTrack = {
               ...next.bgmTrack,
               ...(act.volume !== undefined ? { volume: act.volume } : {}),
               ...(act.bgmUrl !== undefined ? { url: act.bgmUrl } : {}),
             };
+            actionRecords.push({
+              id: recordId,
+              action: act,
+              inversePatch: {
+                kind: 'BGM_TRACK',
+                prevBgmTrack,
+              },
+            });
             break;
           }
           case 'TRIGGER_REGENERATE_VISUAL': {
+            const target = next.visualTrack.find((v) => v.sceneId === act.sceneId);
+            const prevVisualPrompt = target?.visualPrompt;
             next.visualTrack = next.visualTrack.map((v) =>
               v.sceneId === act.sceneId ? { ...v, visualPrompt: act.newVisualPrompt } : v,
             );
+            modifiedSceneIds.add(act.sceneId);
+            actionRecords.push({
+              id: recordId,
+              action: act,
+              inversePatch: {
+                kind: 'VISUAL_PROMPT',
+                sceneId: act.sceneId,
+                prevVisualPrompt,
+              },
+            });
             break;
           }
           case 'UPDATE_VISUAL_EFFECTS': {
@@ -556,24 +869,194 @@ const timelineSlice = createSlice({
               filmGrain: false,
               vignette: false,
             };
+            const prevVisualEffects = { ...currentFx };
             next.visualEffects = {
               filmGrain: act.filmGrain ?? currentFx.filmGrain,
               vignette: act.vignette ?? currentFx.vignette,
             };
+            actionRecords.push({
+              id: recordId,
+              action: act,
+              inversePatch: {
+                kind: 'VISUAL_EFFECTS',
+                prevVisualEffects,
+              },
+            });
+            break;
+          }
+          case 'SET_CAPTION_TEMPLATE': {
+            if (act.sceneId) {
+              const prevSeg = next.captionTrack.segments.find(
+                (s) => s.sceneId === act.sceneId,
+              );
+              const prevTemplate = prevSeg?.captionTemplate ?? null;
+              next.captionTrack.segments = next.captionTrack.segments.map((seg) =>
+                seg.sceneId === act.sceneId
+                  ? { ...seg, captionTemplate: act.templateId }
+                  : seg,
+              );
+              modifiedSceneIds.add(act.sceneId);
+              actionRecords.push({
+                id: recordId,
+                action: act,
+                inversePatch: {
+                  kind: 'CAPTION_TEMPLATE',
+                  sceneId: act.sceneId,
+                  prevTemplate,
+                },
+              });
+            } else {
+              const prevTemplate = next.captionTrack.style.captionTemplate ?? null;
+              next.captionTrack.style = {
+                ...next.captionTrack.style,
+                captionTemplate: act.templateId,
+              };
+              actionRecords.push({
+                id: recordId,
+                action: act,
+                inversePatch: {
+                  kind: 'CAPTION_TEMPLATE',
+                  prevTemplate,
+                },
+              });
+            }
+            break;
+          }
+          case 'SET_CLIP_KEYFRAMES': {
+            const target = next.visualTrack.find((v) => v.sceneId === act.sceneId);
+            if (!target) break;
+            const prevKeyframes = target.keyframes ? [...target.keyframes] : undefined;
+            const sortedKfs = [...act.keyframes].sort(
+              (a, b) => a.frameOffset - b.frameOffset,
+            );
+            next.visualTrack = next.visualTrack.map((v) =>
+              v.sceneId === act.sceneId ? { ...v, keyframes: sortedKfs } : v,
+            );
+            modifiedSceneIds.add(act.sceneId);
+            actionRecords.push({
+              id: recordId,
+              action: act,
+              inversePatch: {
+                kind: 'CLIP_KEYFRAMES',
+                sceneId: act.sceneId,
+                prevKeyframes,
+              },
+            });
             break;
           }
         }
-      }
+      });
 
       pushUndoSnapshot(state, next);
+      state.highlightedClipIds = Array.from(modifiedSceneIds);
       const batch: AgentBatchRecord = {
         id: `batch_${Date.now()}`,
         summary: action.payload.summary,
         actions: action.payload.actions,
+        actionRecords,
         timestamp: new Date().toISOString(),
       };
       state.lastAgentBatch = batch;
       state.agentFeed = [batch, ...state.agentFeed].slice(0, 10);
+    },
+
+    revertAgentAction(
+      state,
+      action: PayloadAction<{ batchId: string; actionRecordId: string }>,
+    ) {
+      if (!state.present) return;
+      const batch = state.agentFeed.find((b) => b.id === action.payload.batchId);
+      const record = batch?.actionRecords.find(
+        (r) => r.id === action.payload.actionRecordId,
+      );
+      if (!batch || !record || record.reverted || !record.inversePatch) return;
+
+      let next = cloneTimeline(state.present);
+      const patch = record.inversePatch;
+      const highlighted: string[] = [];
+
+      switch (patch.kind) {
+        case 'VISUAL_MOTION':
+          next.visualTrack = next.visualTrack.map((v) =>
+            v.sceneId === patch.sceneId ? { ...v, cameraMotion: patch.prevMotion } : v,
+          );
+          highlighted.push(patch.sceneId);
+          break;
+        case 'VISUAL_DURATION':
+          next.visualTrack = next.visualTrack.map((v) =>
+            v.sceneId === patch.sceneId
+              ? { ...v, durationInFrames: patch.prevDurationInFrames }
+              : v,
+          );
+          next = recalculateTrackLayout(next);
+          highlighted.push(patch.sceneId);
+          break;
+        case 'VISUAL_ORDER': {
+          const byId = new Map(next.visualTrack.map((v) => [v.sceneId, v]));
+          const restored = patch.prevOrderedSceneIds
+            .map((id) => byId.get(id))
+            .filter((v): v is NonNullable<typeof v> => Boolean(v));
+          for (const clip of next.visualTrack) {
+            if (!restored.some((r) => r.sceneId === clip.sceneId)) {
+              restored.push(clip);
+            }
+          }
+          next.visualTrack = restored;
+          next = recalculateTrackLayout(next);
+          break;
+        }
+        case 'REMOVE_ADDED_SFX':
+          next.sfxTrack = next.sfxTrack.filter((s) => s.id !== patch.sfxId);
+          break;
+        case 'CAPTION_STYLE':
+          next.captionTrack.style = patch.prevStyle;
+          break;
+        case 'BGM_TRACK':
+          next.bgmTrack = patch.prevBgmTrack;
+          break;
+        case 'VISUAL_PROMPT':
+          next.visualTrack = next.visualTrack.map((v) =>
+            v.sceneId === patch.sceneId
+              ? { ...v, visualPrompt: patch.prevVisualPrompt }
+              : v,
+          );
+          highlighted.push(patch.sceneId);
+          break;
+        case 'VISUAL_EFFECTS':
+          next.visualEffects = patch.prevVisualEffects;
+          break;
+        case 'CAPTION_TEMPLATE':
+          if (patch.sceneId) {
+            next.captionTrack.segments = next.captionTrack.segments.map((seg) =>
+              seg.sceneId === patch.sceneId
+                ? { ...seg, captionTemplate: patch.prevTemplate }
+                : seg,
+            );
+            highlighted.push(patch.sceneId);
+          } else {
+            next.captionTrack.style = {
+              ...next.captionTrack.style,
+              captionTemplate: patch.prevTemplate,
+            };
+          }
+          break;
+        case 'CLIP_KEYFRAMES':
+          next.visualTrack = next.visualTrack.map((v) =>
+            v.sceneId === patch.sceneId ? { ...v, keyframes: patch.prevKeyframes } : v,
+          );
+          highlighted.push(patch.sceneId);
+          break;
+      }
+
+      pushUndoSnapshot(state, next);
+      record.reverted = true;
+      if (state.lastAgentBatch?.id === batch.id) {
+        const lastRec = state.lastAgentBatch.actionRecords.find(
+          (r) => r.id === action.payload.actionRecordId,
+        );
+        if (lastRec) lastRec.reverted = true;
+      }
+      state.highlightedClipIds = highlighted;
     },
 
     undoTimeline(state) {
@@ -603,21 +1086,26 @@ export const {
   setIsPlaying,
   setZoomLevel,
   setSelectedClipId,
+  setSelectedKeyframeOffset,
+  clearHighlightedClips,
   setSaveStatus,
+  toggleClipLock,
   updateVisualClip,
+  setClipKeyframes,
   trimVisualClip,
   reorderVisualClips,
   updateAudioClip,
   updateCaptionStyle,
+  setCaptionTemplate,
   addSfxClip,
   removeSfxClip,
   updateBgmTrack,
   toggleTrackMute,
   toggleTrackLock,
   applyAgentActions,
+  revertAgentAction,
   undoTimeline,
   redoTimeline,
 } = timelineSlice.actions;
 
 export const timelineReducer = timelineSlice.reducer;
-

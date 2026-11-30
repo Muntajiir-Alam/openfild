@@ -54,6 +54,7 @@ export const VideoComposition: React.FC<VideoCompositionProps> = ({
               wordTimestamps={scene.wordTimestamps}
               aspectRatio={aspectRatio}
               captionStyle={captionStyle}
+              captionTemplate={scene.captionTemplate ?? captionStyle?.captionTemplate ?? null}
               brandKitCaptionTheme={brandKit?.captionTheme}
             />
           )}

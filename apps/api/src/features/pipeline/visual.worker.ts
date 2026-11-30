@@ -6,6 +6,7 @@ import { getStorageService } from '../../config/storage';
 import {
   emitJobFailed,
   emitJobProgress,
+  emitSceneTakeReady,
   emitSceneUpdated,
 } from '../../shared/realtime/emitter';
 import { JobModel } from '../jobs/job.model';
@@ -68,7 +69,15 @@ export function createVisualWorker(): Worker<VisualGenJobData> {
   return new Worker<VisualGenJobData>(
     QUEUE_NAMES.VISUAL,
     async (bullJob) => {
-      const { jobId, projectId, sceneId, customSeed } = bullJob.data;
+      const {
+        jobId,
+        projectId,
+        sceneId,
+        customSeed,
+        promptOverride,
+        aspectRatioOverride,
+        isTakeGeneration,
+      } = bullJob.data;
       const queueJobId = bullJob.id ?? null;
 
       await JobModel.findByIdAndUpdate(jobId, {
@@ -125,9 +134,11 @@ export function createVisualWorker(): Worker<VisualGenJobData> {
           customSeed ??
           resolvedCharSeed ??
           deriveProjectSceneSeed(projectId, scene.orderIndex);
+        const promptToUse = promptOverride?.trim() || scene.visualPrompt;
+        const targetAspectRatio = aspectRatioOverride ?? project.aspectRatio;
         const imageResult = await getVisualService().generateSceneImage({
-          prompt: scene.visualPrompt,
-          aspectRatio: project.aspectRatio,
+          prompt: promptToUse,
+          aspectRatio: targetAspectRatio,
           seed,
         });
 
@@ -142,26 +153,53 @@ export function createVisualWorker(): Worker<VisualGenJobData> {
         });
 
         // 3. Save with timestamped filename to bust browser cache on regeneration
-        const storageKey = `projects/${projectId}/visuals/scene_${scene.orderIndex}_${Date.now()}.jpg`;
+        const storageKey = `projects/${projectId}/visuals/scene_${scene.orderIndex}_${Date.now()}_${seed % 10000}.jpg`;
         const mediaUrl = await getStorageService().saveFile(
           imageResult.buffer,
           storageKey,
         );
 
-        // 4. Atomically update Scene in MongoDB
-        const updatedScene = await SceneModel.findByIdAndUpdate(
-          sceneId,
-          {
-            $set: {
+        const now = new Date();
+        const takeId = `take_${now.getTime()}_${seed % 100000}`;
+        const newTake = {
+          id: takeId,
+          url: mediaUrl,
+          mediaType: 'image' as const,
+          prompt: promptToUse,
+          seed,
+          createdAt: now,
+        };
+
+        const shouldSetActive = !isTakeGeneration || !scene.mediaUrl;
+        const updateSet: Record<string, unknown> = shouldSetActive
+          ? {
               mediaUrl,
               mediaProvider: env.VISUAL_PROVIDER,
               mediaType: 'image',
               seed,
               status: 'MEDIA_READY',
-            },
+            }
+          : {};
+
+        // 4. Atomically save take + optionally set active Scene media in MongoDB
+        const updatedScene = await SceneModel.findByIdAndUpdate(
+          sceneId,
+          {
+            ...(Object.keys(updateSet).length > 0 ? { $set: updateSet } : {}),
+            $push: { takes: { $each: [newTake], $position: 0 } },
           },
           { new: true },
         );
+
+        emitSceneTakeReady({
+          projectId,
+          sceneId,
+          take: {
+            ...newTake,
+            createdAt: now.toISOString(),
+          },
+          timestamp: now.toISOString(),
+        });
 
         if (updatedScene) {
           emitSceneUpdated({
@@ -171,7 +209,9 @@ export function createVisualWorker(): Worker<VisualGenJobData> {
           });
         }
 
-        await maybeTransitionProjectToReview(projectId);
+        if (!isTakeGeneration) {
+          await maybeTransitionProjectToReview(projectId);
+        }
 
         // 5. Mark Job COMPLETED and emit 100% with sceneId & mediaUrl
         await emitVisualJobProgress({
@@ -181,16 +221,20 @@ export function createVisualWorker(): Worker<VisualGenJobData> {
           sceneId,
           progress: 100,
           status: 'COMPLETED',
-          message: `Visual ready for Scene #${scene.orderIndex}`,
+          message: isTakeGeneration
+            ? `Take ready for Scene #${scene.orderIndex} (seed ${seed})`
+            : `Visual ready for Scene #${scene.orderIndex}`,
           mediaUrl,
         });
 
-        await enqueueOrchestratorEvent({
-          projectId,
-          event: 'ASSET_COMPLETED',
-          stage: 'VISUAL',
-          sceneId,
-        });
+        if (!isTakeGeneration) {
+          await enqueueOrchestratorEvent({
+            projectId,
+            event: 'ASSET_COMPLETED',
+            stage: 'VISUAL',
+            sceneId,
+          });
+        }
       } catch (error) {
         const errorLog = error instanceof Error ? error.message : String(error);
         const timestamp = new Date().toISOString();

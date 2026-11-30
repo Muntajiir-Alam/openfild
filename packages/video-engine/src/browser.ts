@@ -3,6 +3,11 @@ export { SceneLayer } from './components/SceneLayer';
 export { ThumbnailComposition } from './ThumbnailComposition';
 export { VideoComposition } from './VideoComposition';
 export {
+  CAPTION_TEMPLATES,
+  getCaptionTemplatePreset,
+  type CaptionTemplateDefinition,
+} from './CaptionTemplates';
+export {
   DEFAULT_CAPTION_STYLE,
   SCENE_BUFFER_MS,
   THUMBNAIL_16X9_ID,

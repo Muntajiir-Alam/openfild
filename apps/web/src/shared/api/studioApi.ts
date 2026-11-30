@@ -17,6 +17,7 @@ export const studioApi = createApi({
     'SocialAccount',
     'VaultCharacter',
     'VaultBrandKit',
+    'VaultIngredient',
     'BatchList',
     'BatchDetail',
     'Analytics',

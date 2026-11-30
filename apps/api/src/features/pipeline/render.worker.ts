@@ -195,6 +195,7 @@ export function createRenderWorker(): Worker<RenderVideoJobData> {
                 return {
                   ...v,
                   mediaUrl: dbScene?.mediaUrl ?? v.mediaUrl,
+                  mediaType: dbScene?.mediaType ?? v.mediaType ?? 'image',
                 };
               }),
               audioTrack: savedTimeline.audioTrack.map((a) => {
@@ -234,6 +235,7 @@ export function createRenderWorker(): Worker<RenderVideoJobData> {
               id: scene._id.toString(),
               orderIndex: scene.orderIndex,
               mediaUrl: resolveAssetUrlForRemotion(scene.mediaUrl!),
+              mediaType: scene.mediaType ?? 'image',
               audioUrl: resolveAssetUrlForRemotion(scene.audioUrl!),
               durationMs:
                 scene.durationMs ??
@@ -307,6 +309,7 @@ export function createRenderWorker(): Worker<RenderVideoJobData> {
         } else {
           const ffmpegScenes: FfmpegSceneInput[] = inputProps.scenes.map((scene) => ({
             mediaUrl: scene.mediaUrl,
+            mediaType: scene.mediaType ?? 'image',
             audioUrl: scene.audioUrl,
             durationMs: scene.durationMs,
             cameraMotion: scene.cameraMotion,

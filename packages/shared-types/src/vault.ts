@@ -75,3 +75,31 @@ export interface VideoBrandKitInput {
   logoOpacity: number;
   captionTheme?: BrandKitCaptionTheme;
 }
+
+export const INGREDIENT_CATEGORIES = [
+  'character',
+  'prop',
+  'background',
+  'style',
+] as const;
+export type IngredientCategory = (typeof INGREDIENT_CATEGORIES)[number];
+
+export interface IngredientDTO {
+  id: string;
+  name: string;
+  category: IngredientCategory;
+  imageUrl: string;
+  promptNotes: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export const INGREDIENT_REF_TYPES = ['CHARACTER', 'STYLE', 'CUSTOM'] as const;
+export type IngredientRefType = (typeof INGREDIENT_REF_TYPES)[number];
+
+export interface AttachedIngredient {
+  refType: IngredientRefType;
+  assetId?: string;
+  imageUrl: string;
+  label: string;
+}

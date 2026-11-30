@@ -1,5 +1,5 @@
 import { JobsOptions, Queue } from 'bullmq';
-import { ProjectStatus, QUEUE_NAMES } from '@studio/shared-types';
+import { AspectRatio, ProjectStatus, QUEUE_NAMES } from '@studio/shared-types';
 import { createRedisClient } from '../../config/redis';
 
 export interface ScriptParseJobData {
@@ -19,6 +19,9 @@ export interface VisualGenJobData {
   projectId: string;
   sceneId: string;
   customSeed?: number;
+  promptOverride?: string;
+  aspectRatioOverride?: AspectRatio;
+  isTakeGeneration?: boolean;
 }
 
 export interface RenderVideoJobData {

@@ -6,6 +6,7 @@ import {
   PublishPlatform,
   PublishStatus,
   SceneStatus,
+  SceneTake,
 } from './domain';
 
 export const SOCKET_EVENTS = {
@@ -14,6 +15,7 @@ export const SOCKET_EVENTS = {
   JOB_PROGRESS: 'job:progress',
   JOB_FAILED: 'job:failed',
   SCENE_UPDATED: 'scene:updated',
+  SCENE_TAKE_READY: 'scene:take_ready',
   PROJECT_UPDATED: 'project:updated',
   PROJECT_THUMBNAIL_READY: 'project:thumbnail_ready',
   PUBLISH_STATUS: 'publish:status',
@@ -52,6 +54,13 @@ export interface SceneUpdatedPayload {
   projectId: string;
   sceneId: string;
   status: SceneStatus;
+}
+
+export interface SceneTakeReadyPayload {
+  projectId: string;
+  sceneId: string;
+  take: SceneTake;
+  timestamp: string;
 }
 
 export interface ProjectUpdatedPayload {
@@ -107,6 +116,7 @@ export interface SocketServerToClientEvents {
   [SOCKET_EVENTS.JOB_PROGRESS]: (payload: JobProgressPayload) => void;
   [SOCKET_EVENTS.JOB_FAILED]: (payload: JobFailedPayload) => void;
   [SOCKET_EVENTS.SCENE_UPDATED]: (payload: SceneUpdatedPayload) => void;
+  [SOCKET_EVENTS.SCENE_TAKE_READY]: (payload: SceneTakeReadyPayload) => void;
   [SOCKET_EVENTS.PROJECT_UPDATED]: (payload: ProjectUpdatedPayload) => void;
   [SOCKET_EVENTS.PROJECT_THUMBNAIL_READY]: (payload: ProjectThumbnailReadyPayload) => void;
   [SOCKET_EVENTS.PUBLISH_STATUS]: (payload: PublishStatusPayload) => void;

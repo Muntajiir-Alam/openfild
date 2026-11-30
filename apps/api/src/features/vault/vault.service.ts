@@ -1,12 +1,14 @@
-import { BrandKitDTO, CharacterDTO } from '@studio/shared-types';
+import { BrandKitDTO, CharacterDTO, IngredientDTO } from '@studio/shared-types';
 import { getStorageService } from '../../config/storage';
 import { BadRequestError, NotFoundError } from '../../shared/middleware/error-handler';
 import { PollinationsProvider } from '../pipeline/visual.service';
 import { BrandKitModel, toBrandKitDTO } from './brandKit.model';
 import { CharacterModel, toCharacterDTO } from './character.model';
+import { IngredientModel, toIngredientDTO } from './ingredient.model';
 import {
   CreateBrandKitBody,
   CreateCharacterBody,
+  CreateIngredientBody,
   UpdateBrandKitBody,
   UpdateCharacterBody,
 } from './vault.schema';
@@ -166,4 +168,50 @@ export async function uploadBrandKitLogo(
   await doc.save();
 
   return toBrandKitDTO(doc);
+}
+
+// ─── Ingredients ──────────────────────────────────────────────────────────────
+
+export async function listIngredients(): Promise<IngredientDTO[]> {
+  const docs = await IngredientModel.find().sort({ createdAt: -1 });
+  return docs.map(toIngredientDTO);
+}
+
+export async function createIngredient(
+  input: CreateIngredientBody,
+  file?: Express.Multer.File,
+): Promise<IngredientDTO> {
+  let imageUrl = input.imageUrl?.trim() || '';
+
+  if (file) {
+    const ext =
+      file.mimetype === 'image/png'
+        ? 'png'
+        : file.mimetype === 'image/webp'
+          ? 'webp'
+          : 'jpg';
+    const key = `vault/ingredients/ing_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.${ext}`;
+    imageUrl = await getStorageService().saveFile(file.buffer, key);
+  }
+
+  if (!imageUrl) {
+    throw new BadRequestError('Provide an image file or imageUrl for the ingredient');
+  }
+
+  const doc = await IngredientModel.create({
+    name: input.name,
+    category: input.category ?? 'prop',
+    imageUrl,
+    promptNotes: input.promptNotes ?? null,
+  });
+
+  return toIngredientDTO(doc);
+}
+
+export async function deleteIngredient(id: string): Promise<{ id: string }> {
+  const deleted = await IngredientModel.findByIdAndDelete(id);
+  if (!deleted) {
+    throw new NotFoundError('Ingredient', id);
+  }
+  return { id };
 }

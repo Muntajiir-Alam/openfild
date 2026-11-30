@@ -1,4 +1,8 @@
-import { CAMERA_MOTIONS } from '@studio/shared-types';
+import {
+  ASPECT_RATIOS,
+  CAMERA_MOTIONS,
+  INGREDIENT_REF_TYPES,
+} from '@studio/shared-types';
 import { z } from 'zod';
 import { objectIdSchema } from '../../shared/utils/http';
 
@@ -40,4 +44,24 @@ export const regenerateVisualBodySchema = z.object({
   seed: z.number().int().nonnegative().max(2_147_483_647).optional(),
 });
 
+export const attachedIngredientSchema = z.object({
+  refType: z.enum(INGREDIENT_REF_TYPES),
+  assetId: z.string().trim().min(1).optional(),
+  imageUrl: z.string().trim().min(1),
+  label: z.string().trim().min(1).max(160),
+});
+
+export const generateTakesBodySchema = z.object({
+  prompt: z.string().trim().min(1).max(3000).optional(),
+  count: z.union([z.literal(1), z.literal(2), z.literal(4)]).optional().default(2),
+  attachedIngredients: z.array(attachedIngredientSchema).max(6).optional().default([]),
+  aspectRatio: z.enum(ASPECT_RATIOS).optional(),
+});
+
+export const selectTakeBodySchema = z.object({
+  takeId: z.string().trim().min(1),
+});
+
 export type RegenerateVisualBody = z.infer<typeof regenerateVisualBodySchema>;
+export type GenerateTakesBody = z.infer<typeof generateTakesBodySchema>;
+export type SelectTakeBody = z.infer<typeof selectTakeBodySchema>;

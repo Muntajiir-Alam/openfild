@@ -1,4 +1,4 @@
-import { LOGO_POSITIONS } from '@studio/shared-types';
+import { INGREDIENT_CATEGORIES, LOGO_POSITIONS } from '@studio/shared-types';
 import { z } from 'zod';
 import { objectIdSchema } from '../../shared/utils/http';
 
@@ -45,7 +45,15 @@ export const updateBrandKitBodySchema = z.object({
   captionTheme: captionThemePatchSchema.optional(),
 });
 
+export const createIngredientBodySchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  category: z.enum(INGREDIENT_CATEGORIES).optional().default('prop'),
+  imageUrl: z.string().trim().min(1).optional(),
+  promptNotes: z.string().trim().max(1000).nullable().optional(),
+});
+
 export type CreateCharacterBody = z.infer<typeof createCharacterBodySchema>;
 export type UpdateCharacterBody = z.infer<typeof updateCharacterBodySchema>;
 export type CreateBrandKitBody = z.infer<typeof createBrandKitBodySchema>;
 export type UpdateBrandKitBody = z.infer<typeof updateBrandKitBodySchema>;
+export type CreateIngredientBody = z.infer<typeof createIngredientBodySchema>;

@@ -4,6 +4,7 @@ import {
   SuggestedMetadata,
 } from './schemas/scriptAnalysis.schema';
 import type { TimelineState } from './timeline';
+import type { AttachedIngredient } from './vault';
 
 export const ASPECT_RATIOS = ['9:16', '16:9'] as const;
 export type AspectRatio = (typeof ASPECT_RATIOS)[number];
@@ -162,6 +163,15 @@ export interface ProjectDTO {
   updatedAt: string;
 }
 
+export interface SceneTake {
+  id: string;
+  url: string;
+  mediaType: MediaType;
+  prompt: string;
+  seed: number;
+  createdAt: string;
+}
+
 export interface SceneDTO {
   id: string;
   projectId: string;
@@ -179,6 +189,8 @@ export interface SceneDTO {
   mediaProvider: string | null;
   mediaType: MediaType;
   seed: number | null;
+  takes?: SceneTake[];
+  attachedIngredients?: AttachedIngredient[];
   status: SceneStatus;
   createdAt: string;
   updatedAt: string;

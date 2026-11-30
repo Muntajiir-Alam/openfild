@@ -18,6 +18,8 @@ import { applyTimelineActionsServer } from '../orchestrator.service';
 import { deriveThumbnailHeadline } from '../thumbnail.worker';
 import { createBatchBodySchema } from '../../batches/batch.schema';
 import { buildActivityBuckets } from '../../analytics/analytics.service';
+import { generateTakesBodySchema, selectTakeBodySchema } from '../../scenes/scene.schema';
+import { createIngredientBodySchema } from '../../vault/vault.schema';
 
 test('getStylePreset resolves aliases accurately', () => {
   assert.equal(getStylePreset('cinematic').id, 'cinematic_history');
@@ -282,4 +284,111 @@ test('buildActivityBuckets aggregates 7d and 30d snapshots accurately', () => {
     renderedProjectsByDate,
   });
   assert.equal(buckets30d.length, 10);
+});
+
+test('Agent-First lock protection skips locked clips and supports templates & keyframes', () => {
+  const timelineWithLock: TimelineState = {
+    fps: 30,
+    aspectRatio: '9:16',
+    totalDurationInFrames: 240,
+    visualTrack: [
+      {
+        id: 'vis_1',
+        sceneId: 's1',
+        orderIndex: 1,
+        startFrame: 0,
+        durationInFrames: 120,
+        mediaUrl: '/storage/1.jpg',
+        cameraMotion: 'zoom_in',
+        transition: 'crossfade',
+        isLocked: true,
+        manuallyEditedFields: ['cameraMotion'],
+      },
+      {
+        id: 'vis_2',
+        sceneId: 's2',
+        orderIndex: 2,
+        startFrame: 120,
+        durationInFrames: 120,
+        mediaUrl: '/storage/2.jpg',
+        cameraMotion: 'static',
+        transition: 'crossfade',
+      },
+    ],
+    audioTrack: [
+      { id: 'a1', sceneId: 's1', startFrame: 0, durationInFrames: 120, audioUrl: '/1.mp3', volume: 1 },
+      { id: 'a2', sceneId: 's2', startFrame: 120, durationInFrames: 120, audioUrl: '/2.mp3', volume: 1 },
+    ],
+    captionTrack: {
+      segments: [
+        { id: 'c1', sceneId: 's1', startFrame: 0, durationInFrames: 120, wordTimestamps: [], text: 'Hook', isLocked: true },
+        { id: 'c2', sceneId: 's2', startFrame: 120, durationInFrames: 120, wordTimestamps: [], text: 'Body' },
+      ],
+      style: { font: 'Plus Jakarta Sans', highlightColor: '#FACC15', position: 'bottom', wordsPerChunk: 3 },
+    },
+    sfxTrack: [],
+    bgmTrack: { url: null, volume: 0.2, fadeOutFrames: 30 },
+    trackControls: {
+      captions: { muted: false, locked: false },
+      visuals: { muted: false, locked: false },
+      voiceover: { muted: false, locked: false },
+      sfx: { muted: false, locked: false },
+      bgm: { muted: false, locked: false },
+    },
+  };
+
+  const hookPlan = buildDeterministicMacroPlan('HOOK_BOOSTER', timelineWithLock);
+  assert.ok(hookPlan);
+  // Locked Scene 1 must not receive visual motion/SFX actions
+  assert.equal(
+    hookPlan.actions.some((a) => 'sceneId' in a && a.sceneId === 's1'),
+    false,
+  );
+
+  const edited = applyTimelineActionsServer(timelineWithLock, [
+    { type: 'UPDATE_SCENE_MOTION', sceneId: 's1', cameraMotion: 'dynamic_action' },
+    { type: 'SET_CAPTION_TEMPLATE', templateId: 'NEON_GLOW', sceneId: 's2' },
+    {
+      type: 'SET_CLIP_KEYFRAMES',
+      sceneId: 's2',
+      keyframes: [
+        { frameOffset: 0, scale: 1, x: 0, y: 0, opacity: 1 },
+        { frameOffset: 45, scale: 1.3, x: 0, y: -2, opacity: 1 },
+      ],
+    },
+  ]);
+
+  // s1 remained zoom_in because it is locked; s2 received template and keyframes
+  assert.equal(edited.visualTrack[0]?.cameraMotion, 'zoom_in');
+  assert.equal(edited.captionTrack.segments[1]?.captionTemplate, 'NEON_GLOW');
+  assert.equal(edited.visualTrack[1]?.keyframes?.length, 2);
+});
+
+test('Flow Visual & Ingredients schemas validate takes, ingredients, and selection', () => {
+  const takesReq = generateTakesBodySchema.parse({
+    prompt: 'Neon alleyway rainstorm, volumetric emerald fog',
+    count: 4,
+    attachedIngredients: [
+      {
+        refType: 'CHARACTER',
+        assetId: '507f1f77bcf86cd799439011',
+        imageUrl: '/storage/vault/characters/arjun.jpg',
+        label: 'Inspector Arjun',
+      },
+    ],
+    aspectRatio: '9:16',
+  });
+  assert.equal(takesReq.count, 4);
+  assert.equal(takesReq.attachedIngredients.length, 1);
+
+  const sel = selectTakeBodySchema.parse({ takeId: 'take_12345' });
+  assert.equal(sel.takeId, 'take_12345');
+
+  const ing = createIngredientBodySchema.parse({
+    name: 'Cyberpunk Jacket',
+    category: 'prop',
+    imageUrl: '/storage/vault/ingredients/jacket.png',
+    promptNotes: 'Glowing emerald collar seams',
+  });
+  assert.equal(ing.category, 'prop');
 });

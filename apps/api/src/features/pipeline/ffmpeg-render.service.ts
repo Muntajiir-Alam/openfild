@@ -5,7 +5,13 @@ import http from 'http';
 import https from 'https';
 import path from 'path';
 import { promisify } from 'util';
-import { AspectRatio, CameraMotion, CaptionStyleConfig, WordTimestamp } from '@studio/shared-types';
+import {
+  AspectRatio,
+  CameraMotion,
+  CaptionStyleConfig,
+  MediaType,
+  WordTimestamp,
+} from '@studio/shared-types';
 import { resolveLocalFilePathFromUrl } from '../../config/storage';
 import { ensureBgmTrackFile } from '../audio/bgm.service';
 
@@ -13,6 +19,7 @@ const execFileAsync = promisify(execFile);
 
 export interface FfmpegSceneInput {
   mediaUrl: string;
+  mediaType?: MediaType;
   audioUrl: string;
   durationMs: number;
   cameraMotion: CameraMotion;
@@ -304,7 +311,13 @@ export async function renderWithFFmpeg(params: {
 
   for (let i = 0; i < scenes.length; i++) {
     const scene = scenes[i]!;
-    const imgPath = await resolveAssetToLocalFile(scene.mediaUrl, tempDir, `scene_${i}.jpg`);
+    const isVideoClip = scene.mediaType === 'video';
+    const mediaExt = isVideoClip ? 'mp4' : 'jpg';
+    const mediaPath = await resolveAssetToLocalFile(
+      scene.mediaUrl,
+      tempDir,
+      `scene_${i}.${mediaExt}`,
+    );
     const audPath = await resolveAssetToLocalFile(scene.audioUrl, tempDir, `scene_${i}.mp3`);
     const clipPath = path.join(tempDir, `clip_${i}.mp4`);
 
@@ -312,15 +325,17 @@ export async function renderWithFFmpeg(params: {
     const targetDurationSec = Math.max(audioDurationSec, scene.durationMs / 1000);
     const totalFrames = Math.max(fps, Math.ceil(targetDurationSec * fps));
 
-    const zoomFilter = buildZoompanFilter(
-      scene.cameraMotion,
-      width,
-      height,
-      totalFrames,
-      fps,
-    );
+    const baseVisualFilter = isVideoClip
+      ? `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},fps=${fps}`
+      : buildZoompanFilter(
+          scene.cameraMotion,
+          width,
+          height,
+          totalFrames,
+          fps,
+        );
 
-    let vfChain = zoomFilter;
+    let vfChain = baseVisualFilter;
     if (showCaptions && scene.wordTimestamps.length > 0) {
       const assPath = path.join(tempDir, `scene_${i}.ass`);
       await fs.writeFile(
@@ -328,17 +343,19 @@ export async function renderWithFFmpeg(params: {
         buildAssSubtitles(scene.wordTimestamps, aspectRatio, captionStyle),
         'utf8',
       );
-      vfChain = `${zoomFilter},ass=${escapeFilterPath(assPath)}`;
+      vfChain = `${baseVisualFilter},ass=${escapeFilterPath(assPath)}`;
     }
 
     await execFileAsync(
       'ffmpeg',
       [
         '-y',
+        ...(isVideoClip ? ['-stream_loop', '-1'] : []),
         '-i',
-        imgPath,
+        mediaPath,
         '-i',
         audPath,
+        ...(isVideoClip ? ['-map', '0:v:0', '-map', '1:a:0'] : []),
         '-vf',
         vfChain,
         '-c:v',

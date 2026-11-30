@@ -23,3 +23,9 @@ Always implement services behind provider interfaces so paid APIs can be swapped
 - **Shell:** Dark forest-obsidian outer frame & sidebar (`#0C140F`) + floating light off-white canvas (`#F5F7F6`, `rounded-3xl`).
 - **Accents:** Emerald `#22C55E` (primary accent, playhead, active badges), Soft Sage `#DCEADF` (highlight bento cards), Coral `#EF4444` (errors), Dark Pill CTAs `#0F1712`.
 - **UX:** Maintain Redux Undo/Redo for timeline edits, optimistic updates, and `Cmd/Ctrl+K` Command Palette support.
+
+## 5. Video Engine Skills Routing (`packages/video-engine`)
+Whenever modifying or creating compositions, captions, or transitions in `packages/video-engine`:
+1. **Remotion Best Practices:** Always follow `remotion-dev/skills` rules (proper `useCurrentFrame`, `spring`, `interpolate`, `<Sequence>` timing, and `delayRender` asset loading — never use CSS transitions/animations that break frame-accurate rendering).
+2. **Visual Style Presets:** Map our `stylePreset` options (`2d_anime`, `cinematic_history`, `dark_documentary`, `minimalist_stickman`, `3d_pixar`, etc.) using typography, color grading, and layout patterns from `mg-styles-15`.
+3. **Motion & Easing:** Apply smooth non-linear easing curves and punchy kinetic typography timing inspired by `gsap-skills` (translated into frame-accurate Remotion `interpolate`/`spring` calls).

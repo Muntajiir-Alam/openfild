@@ -9,6 +9,7 @@ import {
   ProjectUpdatedPayload,
   PublishStatusPayload,
   SOCKET_EVENTS,
+  SceneTakeReadyPayload,
   SceneUpdatedPayload,
   SocketServerToClientEvents,
   getProjectRoom,
@@ -38,6 +39,11 @@ export function emitJobFailed(payload: JobFailedPayload): void {
 export function emitSceneUpdated(payload: SceneUpdatedPayload): void {
   const room = getProjectRoom(payload.projectId);
   getRealtimeEmitter().to(room).emit(SOCKET_EVENTS.SCENE_UPDATED, payload);
+}
+
+export function emitSceneTakeReady(payload: SceneTakeReadyPayload): void {
+  const room = getProjectRoom(payload.projectId);
+  getRealtimeEmitter().to(room).emit(SOCKET_EVENTS.SCENE_TAKE_READY, payload);
 }
 
 export function emitProjectUpdated(payload: ProjectUpdatedPayload): void {

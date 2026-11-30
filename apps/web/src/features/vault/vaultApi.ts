@@ -4,6 +4,8 @@ import {
   CharacterDTO,
   CreateBrandKitInput,
   CreateCharacterInput,
+  IngredientCategory,
+  IngredientDTO,
   UpdateBrandKitInput,
   UpdateCharacterInput,
 } from '@studio/shared-types';
@@ -114,6 +116,55 @@ export const vaultApi = studioApi.injectEndpoints({
         unwrapApiResponse(res),
       invalidatesTags: ['VaultBrandKit'],
     }),
+
+    getIngredients: builder.query<IngredientDTO[], void>({
+      query: () => '/vault/ingredients',
+      transformResponse: (res: ApiSuccessResponse<IngredientDTO[]>) =>
+        unwrapApiResponse(res),
+      providesTags: ['VaultIngredient'],
+    }),
+    createIngredient: builder.mutation<
+      IngredientDTO,
+      {
+        name: string;
+        category: IngredientCategory;
+        promptNotes?: string;
+        imageUrl?: string;
+        file?: File;
+      }
+    >({
+      query: ({ name, category, promptNotes, imageUrl, file }) => {
+        if (file) {
+          const formData = new FormData();
+          formData.append('name', name);
+          formData.append('category', category);
+          if (promptNotes) formData.append('promptNotes', promptNotes);
+          formData.append('file', file);
+          return {
+            url: '/vault/ingredients',
+            method: 'POST',
+            body: formData,
+          };
+        }
+        return {
+          url: '/vault/ingredients',
+          method: 'POST',
+          body: { name, category, promptNotes, imageUrl },
+        };
+      },
+      transformResponse: (res: ApiSuccessResponse<IngredientDTO>) =>
+        unwrapApiResponse(res),
+      invalidatesTags: ['VaultIngredient'],
+    }),
+    deleteIngredient: builder.mutation<{ id: string }, string>({
+      query: (id) => ({
+        url: `/vault/ingredients/${id}`,
+        method: 'DELETE',
+      }),
+      transformResponse: (res: ApiSuccessResponse<{ id: string }>) =>
+        unwrapApiResponse(res),
+      invalidatesTags: ['VaultIngredient'],
+    }),
   }),
 });
 
@@ -128,4 +179,7 @@ export const {
   useUpdateBrandKitMutation,
   useDeleteBrandKitMutation,
   useUploadBrandKitLogoMutation,
+  useGetIngredientsQuery,
+  useCreateIngredientMutation,
+  useDeleteIngredientMutation,
 } = vaultApi;

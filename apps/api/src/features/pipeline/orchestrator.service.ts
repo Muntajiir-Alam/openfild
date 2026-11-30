@@ -84,6 +84,13 @@ function recalculateServerTimelineLayout(timeline: TimelineState): TimelineState
       durationInFrames: v.durationInFrames,
       wordTimestamps: existing?.wordTimestamps ?? [],
       text: existing?.text ?? '',
+      ...(existing?.captionTemplate !== undefined
+        ? { captionTemplate: existing.captionTemplate }
+        : {}),
+      ...(existing?.isLocked !== undefined ? { isLocked: existing.isLocked } : {}),
+      ...(existing?.manuallyEditedFields !== undefined
+        ? { manuallyEditedFields: existing.manuallyEditedFields }
+        : {}),
     };
   });
 
@@ -118,6 +125,7 @@ export function buildServerTimelineFromScenes(
       startFrame: 0,
       durationInFrames,
       mediaUrl: scene.mediaUrl,
+      mediaType: scene.mediaType ?? 'image',
       cameraMotion: scene.cameraMotion ?? 'static',
       transition: 'crossfade' as const,
       visualPrompt: scene.visualPrompt,
@@ -186,14 +194,18 @@ export function applyTimelineActionsServer(
     switch (act.type) {
       case 'UPDATE_SCENE_MOTION': {
         next.visualTrack = next.visualTrack.map((v) =>
-          v.sceneId === act.sceneId ? { ...v, cameraMotion: act.cameraMotion } : v,
+          v.sceneId === act.sceneId && !v.isLocked
+            ? { ...v, cameraMotion: act.cameraMotion }
+            : v,
         );
         break;
       }
       case 'TRIM_SCENE': {
         const frames = Math.max(fps, Math.round((act.durationMs / 1000) * fps));
         next.visualTrack = next.visualTrack.map((v) =>
-          v.sceneId === act.sceneId ? { ...v, durationInFrames: frames } : v,
+          v.sceneId === act.sceneId && !v.isLocked
+            ? { ...v, durationInFrames: frames }
+            : v,
         );
         next = recalculateServerTimelineLayout(next);
         break;
@@ -239,6 +251,29 @@ export function applyTimelineActionsServer(
           filmGrain: act.filmGrain ?? cur.filmGrain,
           vignette: act.vignette ?? cur.vignette,
         };
+        break;
+      }
+      case 'SET_CAPTION_TEMPLATE': {
+        if (act.sceneId) {
+          next.captionTrack.segments = next.captionTrack.segments.map((seg) =>
+            seg.sceneId === act.sceneId && !seg.isLocked
+              ? { ...seg, captionTemplate: act.templateId }
+              : seg,
+          );
+        } else {
+          next.captionTrack.style = {
+            ...next.captionTrack.style,
+            captionTemplate: act.templateId,
+          };
+        }
+        break;
+      }
+      case 'SET_CLIP_KEYFRAMES': {
+        next.visualTrack = next.visualTrack.map((v) =>
+          v.sceneId === act.sceneId && !v.isLocked
+            ? { ...v, keyframes: act.keyframes }
+            : v,
+        );
         break;
       }
       default:
@@ -387,7 +422,7 @@ async function executeStage4PostRender(projectId: string): Promise<void> {
     try {
       await renderProjectThumbnail({ projectId });
       const refreshed = await ProjectModel.findById(projectId);
-      if (refreshed && refreshed.autoPilot?.enabled && refreshed.autoPilot.state === 'RUNNING') {
+      if (refreshed) {
         project = refreshed;
       }
     } catch (thumbErr) {
@@ -396,10 +431,6 @@ async function executeStage4PostRender(projectId: string): Promise<void> {
         thumbErr instanceof Error ? thumbErr.message : String(thumbErr),
       );
     }
-  }
-
-  if (!project.autoPilot?.enabled || project.autoPilot.state !== 'RUNNING') {
-    return;
   }
 
   const { stopBeforePublish, targetPlatforms, scheduledAt } = project.autoPilot;

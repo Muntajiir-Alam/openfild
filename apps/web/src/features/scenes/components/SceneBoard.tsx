@@ -7,6 +7,7 @@ import {
   ProjectThumbnailReadyPayload,
   PublishStatusPayload,
   SOCKET_EVENTS,
+  SceneTakeReadyPayload,
 } from '@studio/shared-types';
 import {
   AlertTriangle,
@@ -255,6 +256,21 @@ export function SceneBoard({ projectId }: SceneBoardProps) {
       void refetch();
     };
 
+    const handleSceneTakeReady = (payload: SceneTakeReadyPayload) => {
+      if (payload.projectId !== projectId) return;
+      dispatch(
+        projectsApi.util.updateQueryData('getProjectDetail', projectId, (draft) => {
+          const targetScene = draft.scenes.find((s) => s.id === payload.sceneId);
+          if (!targetScene) return;
+          const existing = targetScene.takes ?? [];
+          if (!existing.some((t) => t.id === payload.take.id)) {
+            targetScene.takes = [payload.take, ...existing];
+          }
+        }),
+      );
+      void refetch();
+    };
+
     if (socket.connected) {
       handleConnect();
     }
@@ -264,6 +280,7 @@ export function SceneBoard({ projectId }: SceneBoardProps) {
     socket.on(SOCKET_EVENTS.JOB_PROGRESS, handleJobProgress);
     socket.on(SOCKET_EVENTS.JOB_FAILED, handleJobFailed);
     socket.on(SOCKET_EVENTS.SCENE_UPDATED, handleSceneUpdated);
+    socket.on(SOCKET_EVENTS.SCENE_TAKE_READY, handleSceneTakeReady);
     socket.on(SOCKET_EVENTS.PROJECT_UPDATED, handleProjectUpdated);
     socket.on(SOCKET_EVENTS.PROJECT_THUMBNAIL_READY, handleThumbnailReady);
     socket.on(SOCKET_EVENTS.PUBLISH_STATUS, handlePublishStatus);
@@ -278,6 +295,7 @@ export function SceneBoard({ projectId }: SceneBoardProps) {
       socket.off(SOCKET_EVENTS.JOB_PROGRESS, handleJobProgress);
       socket.off(SOCKET_EVENTS.JOB_FAILED, handleJobFailed);
       socket.off(SOCKET_EVENTS.SCENE_UPDATED, handleSceneUpdated);
+      socket.off(SOCKET_EVENTS.SCENE_TAKE_READY, handleSceneTakeReady);
       socket.off(SOCKET_EVENTS.PROJECT_UPDATED, handleProjectUpdated);
       socket.off(SOCKET_EVENTS.PROJECT_THUMBNAIL_READY, handleThumbnailReady);
       socket.off(SOCKET_EVENTS.PUBLISH_STATUS, handlePublishStatus);

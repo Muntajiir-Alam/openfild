@@ -3,7 +3,10 @@ import {
   ASPECT_RATIOS,
   CAMERA_MOTIONS,
   CAPTION_POSITIONS,
+  CAPTION_TEMPLATE_IDS,
   CLIP_TRANSITIONS,
+  ClipKeyframeSchema,
+  MEDIA_TYPES,
   SFX_TYPES,
 } from '@studio/shared-types';
 import { z } from 'zod';
@@ -31,9 +34,13 @@ export const timelineStateSchema = z.object({
       startFrame: z.number().int().nonnegative(),
       durationInFrames: z.number().int().positive(),
       mediaUrl: z.string().nullable(),
+      mediaType: z.enum(MEDIA_TYPES).optional(),
       cameraMotion: z.enum(CAMERA_MOTIONS),
       transition: z.enum(CLIP_TRANSITIONS),
       visualPrompt: z.string().optional(),
+      keyframes: z.array(ClipKeyframeSchema).optional(),
+      isLocked: z.boolean().optional(),
+      manuallyEditedFields: z.array(z.string()).optional(),
     }),
   ),
   audioTrack: z.array(
@@ -56,6 +63,9 @@ export const timelineStateSchema = z.object({
         durationInFrames: z.number().int().positive(),
         wordTimestamps: z.array(wordTimestampSchema),
         text: z.string(),
+        captionTemplate: z.enum(CAPTION_TEMPLATE_IDS).nullable().optional(),
+        isLocked: z.boolean().optional(),
+        manuallyEditedFields: z.array(z.string()).optional(),
       }),
     ),
     style: z.object({
@@ -63,6 +73,7 @@ export const timelineStateSchema = z.object({
       highlightColor: z.string().min(3),
       position: z.enum(CAPTION_POSITIONS),
       wordsPerChunk: z.number().int().min(1).max(7),
+      captionTemplate: z.enum(CAPTION_TEMPLATE_IDS).nullable().optional(),
     }),
   }),
   sfxTrack: z.array(
@@ -72,6 +83,8 @@ export const timelineStateSchema = z.object({
       frame: z.number().int().nonnegative(),
       sfxType: z.enum(SFX_TYPES),
       volume: z.number().min(0).max(2),
+      isLocked: z.boolean().optional(),
+      manuallyEditedFields: z.array(z.string()).optional(),
     }),
   ),
   bgmTrack: z.object({

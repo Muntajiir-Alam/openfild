@@ -26,6 +26,8 @@ export function buildDeterministicMacroPlan(
       const actions: TimelineAction[] = [];
 
       scenes.forEach((clip, idx) => {
+        if (clip.isLocked) return;
+
         const durationMs = Math.round((clip.durationInFrames / fps) * 1000);
         // Trim slow gaps / long clips for fast retention pacing
         if (durationMs > 3800) {
@@ -71,6 +73,7 @@ export function buildDeterministicMacroPlan(
       const actions: TimelineAction[] = [];
 
       scenes.forEach((clip, idx) => {
+        if (clip.isLocked) return;
         const motion = CINEMATIC_MOTIONS[idx % CINEMATIC_MOTIONS.length]!;
         if (clip.cameraMotion !== motion) {
           actions.push({
@@ -107,18 +110,21 @@ export function buildDeterministicMacroPlan(
     case 'AUTO_SFX': {
       const actions: TimelineAction[] = [];
 
-      // Opening pop emphasis on Scene 1
+      // Opening pop emphasis on Scene 1 (if unlocked)
       const firstScene = scenes[0]!;
-      actions.push({
-        type: 'ADD_SFX',
-        sceneId: firstScene.sceneId,
-        sfxType: 'pop',
-        offsetMs: 180,
-      });
+      if (!firstScene.isLocked) {
+        actions.push({
+          type: 'ADD_SFX',
+          sceneId: firstScene.sceneId,
+          sfxType: 'pop',
+          offsetMs: 180,
+        });
+      }
 
       // Whoosh on intermediate cuts
       for (let i = 1; i < scenes.length; i++) {
         const clip = scenes[i]!;
+        if (clip.isLocked) continue;
         const isClimaxLead = i === scenes.length - 1 && scenes.length >= 2;
 
         if (isClimaxLead) {
@@ -146,29 +152,34 @@ export function buildDeterministicMacroPlan(
 
     case 'HOOK_BOOSTER': {
       const firstScene = scenes[0]!;
-      const actions: TimelineAction[] = [
-        {
-          type: 'UPDATE_SCENE_MOTION',
-          sceneId: firstScene.sceneId,
-          cameraMotion: 'dynamic_action',
-        },
-        {
-          type: 'ADD_SFX',
-          sceneId: firstScene.sceneId,
-          sfxType: 'riser',
-          offsetMs: 0,
-        },
-        {
-          type: 'ADD_SFX',
-          sceneId: firstScene.sceneId,
-          sfxType: 'pop',
-          offsetMs: 250,
-        },
-        {
-          type: 'UPDATE_CAPTION_STYLE',
-          highlightColor: '#22C55E',
-        },
-      ];
+      const actions: TimelineAction[] = [];
+
+      if (!firstScene.isLocked) {
+        actions.push(
+          {
+            type: 'UPDATE_SCENE_MOTION',
+            sceneId: firstScene.sceneId,
+            cameraMotion: 'dynamic_action',
+          },
+          {
+            type: 'ADD_SFX',
+            sceneId: firstScene.sceneId,
+            sfxType: 'riser',
+            offsetMs: 0,
+          },
+          {
+            type: 'ADD_SFX',
+            sceneId: firstScene.sceneId,
+            sfxType: 'pop',
+            offsetMs: 250,
+          },
+        );
+      }
+
+      actions.push({
+        type: 'UPDATE_CAPTION_STYLE',
+        highlightColor: '#22C55E',
+      });
 
       return {
         summary: `Applied 🎯 Hook Booster (First 3 Seconds) — ${actions.length} timeline updates`,
@@ -194,6 +205,7 @@ export function buildFixBoringLlmInstruction(
   const fps = timeline.fps || 30;
   const boringScenes = timeline.visualTrack
     .map((clip, idx) => {
+      if (clip.isLocked) return null;
       const sec = Number((clip.durationInFrames / fps).toFixed(2));
       const isStatic = clip.cameraMotion === 'static';
       const isTooSlow = sec > 5.5;

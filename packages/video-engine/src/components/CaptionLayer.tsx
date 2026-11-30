@@ -3,15 +3,18 @@ import {
   AspectRatio,
   BrandKitCaptionTheme,
   CaptionStyleConfig,
+  CaptionTemplateId,
   WordTimestamp,
 } from '@studio/shared-types';
 import { AbsoluteFill, interpolate, useCurrentFrame, useVideoConfig } from 'remotion';
+import { getCaptionTemplatePreset } from '../CaptionTemplates';
 import { DEFAULT_CAPTION_STYLE } from '../types';
 
 interface CaptionLayerProps {
   wordTimestamps: WordTimestamp[];
   aspectRatio: AspectRatio;
   captionStyle?: CaptionStyleConfig;
+  captionTemplate?: CaptionTemplateId | null;
   brandKitCaptionTheme?: BrandKitCaptionTheme;
 }
 
@@ -55,10 +58,14 @@ export const CaptionLayer: React.FC<CaptionLayerProps> = ({
   wordTimestamps,
   aspectRatio,
   captionStyle = DEFAULT_CAPTION_STYLE,
+  captionTemplate,
   brandKitCaptionTheme,
 }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
+
+  const templateId = captionTemplate ?? captionStyle.captionTemplate ?? 'HORMOZI';
+  const preset = getCaptionTemplatePreset(templateId);
 
   const wordsPerChunk = captionStyle.wordsPerChunk || 3;
   const chunks = useMemo(
@@ -116,6 +123,10 @@ export const CaptionLayer: React.FC<CaptionLayerProps> = ({
           gap: isPortrait ? '14px' : '18px',
           textAlign: 'center',
           maxWidth: '92%',
+          backgroundColor: preset.containerBg,
+          padding: preset.containerPadding,
+          borderRadius: preset.containerRadius,
+          backdropFilter: preset.containerBg ? 'blur(8px)' : undefined,
         }}
       >
         {activeChunk.words.map((item, idx) => {
@@ -124,7 +135,7 @@ export const CaptionLayer: React.FC<CaptionLayerProps> = ({
 
           const wordElapsedMs = Math.max(0, currentTimeMs - item.startMs);
           const popScale = isSpoken
-            ? interpolate(wordElapsedMs, [0, 80], [1.0, 1.12], {
+            ? interpolate(wordElapsedMs, [0, 80], [1.0, preset.activeScale], {
                 extrapolateLeft: 'clamp',
                 extrapolateRight: 'clamp',
               })
@@ -139,10 +150,14 @@ export const CaptionLayer: React.FC<CaptionLayerProps> = ({
             captionStyle.highlightColor !== DEFAULT_CAPTION_STYLE.highlightColor
               ? captionStyle.highlightColor
               : brandKitCaptionTheme?.highlightColor ||
-                captionStyle.highlightColor ||
-                '#FACC15';
-          const resolvedPrimary = brandKitCaptionTheme?.primaryColor || '#FFFFFF';
-          const resolvedStroke = brandKitCaptionTheme?.strokeColor || '#000000';
+                preset.defaultHighlightColor ||
+                captionStyle.highlightColor;
+          const resolvedPrimary =
+            brandKitCaptionTheme?.primaryColor || preset.restingColor;
+          const resolvedStroke =
+            preset.strokeWidth > 0
+              ? brandKitCaptionTheme?.strokeColor || preset.strokeColor
+              : 'transparent';
 
           return (
             <span
@@ -150,16 +165,27 @@ export const CaptionLayer: React.FC<CaptionLayerProps> = ({
               style={{
                 display: 'inline-block',
                 fontFamily: resolvedFont,
-                fontWeight: 900,
-                fontSize: isPortrait ? 60 : 54,
+                fontWeight: preset.fontWeight,
+                fontSize: isPortrait ? 58 : 52,
                 lineHeight: 1.15,
                 letterSpacing: '0.01em',
-                color: isSpoken ? resolvedHighlight : resolvedPrimary,
+                textTransform: preset.uppercase ? 'uppercase' : 'none',
+                color: isSpoken
+                  ? preset.activeWordBg
+                    ? (preset.activeWordTextColor ?? '#0C140F')
+                    : resolvedHighlight
+                  : resolvedPrimary,
+                backgroundColor:
+                  isSpoken && preset.activeWordBg ? resolvedHighlight : undefined,
+                padding: preset.activeWordBg ? '2px 10px' : undefined,
+                borderRadius: preset.activeWordBg ? 10 : undefined,
                 transform: `scale(${popScale.toFixed(3)})`,
-                WebkitTextStroke: `3px ${resolvedStroke}`,
-                paintOrder: 'stroke fill',
-                textShadow:
-                  '0 4px 10px rgba(0, 0, 0, 0.95), 0 0 18px rgba(0, 0, 0, 0.75)',
+                WebkitTextStroke:
+                  preset.strokeWidth > 0
+                    ? `${preset.strokeWidth}px ${resolvedStroke}`
+                    : undefined,
+                paintOrder: preset.strokeWidth > 0 ? 'stroke fill' : undefined,
+                textShadow: preset.textShadow,
               }}
             >
               {item.word}

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   AspectRatio,
+  MediaType,
   WordTimestamp,
 } from './domain';
 import { CAMERA_MOTIONS, CameraMotion } from './schemas/scriptAnalysis.schema';
@@ -23,6 +24,22 @@ export type ClipTransition = (typeof CLIP_TRANSITIONS)[number];
 export const CAPTION_POSITIONS = ['bottom', 'center', 'top'] as const;
 export type CaptionPosition = (typeof CAPTION_POSITIONS)[number];
 
+export const CAPTION_TEMPLATE_IDS = [
+  'HORMOZI',
+  'MINIMAL_CLEAN',
+  'NEON_GLOW',
+  'KARAOKE_BAR',
+] as const;
+export type CaptionTemplateId = (typeof CAPTION_TEMPLATE_IDS)[number];
+
+export interface ClipKeyframe {
+  frameOffset: number;
+  scale: number;
+  x: number;
+  y: number;
+  opacity: number;
+}
+
 export const TIMELINE_TRACK_KEYS = [
   'captions',
   'visuals',
@@ -39,9 +56,13 @@ export interface VisualClip {
   startFrame: number;
   durationInFrames: number;
   mediaUrl: string | null;
+  mediaType?: MediaType;
   cameraMotion: CameraMotion;
   transition: ClipTransition;
   visualPrompt?: string;
+  keyframes?: ClipKeyframe[];
+  isLocked?: boolean;
+  manuallyEditedFields?: string[];
 }
 
 export interface AudioClip {
@@ -61,6 +82,9 @@ export interface CaptionSegment {
   durationInFrames: number;
   wordTimestamps: WordTimestamp[];
   text: string;
+  captionTemplate?: CaptionTemplateId | null;
+  isLocked?: boolean;
+  manuallyEditedFields?: string[];
 }
 
 export interface CaptionStyleConfig {
@@ -68,6 +92,7 @@ export interface CaptionStyleConfig {
   highlightColor: string;
   position: CaptionPosition;
   wordsPerChunk: number;
+  captionTemplate?: CaptionTemplateId | null;
 }
 
 export interface SfxClip {
@@ -76,6 +101,8 @@ export interface SfxClip {
   frame: number;
   sfxType: SfxType;
   volume: number;
+  isLocked?: boolean;
+  manuallyEditedFields?: string[];
 }
 
 export interface BgmTrackConfig {
@@ -109,6 +136,14 @@ export interface TimelineState {
   trackControls: Record<TimelineTrackKey, TrackControlState>;
   visualEffects?: VisualEffectsConfig;
 }
+
+export const ClipKeyframeSchema = z.object({
+  frameOffset: z.number().int().min(0).max(3600),
+  scale: z.number().min(0.2).max(4),
+  x: z.number().min(-100).max(100),
+  y: z.number().min(-100).max(100),
+  opacity: z.number().min(0).max(1),
+});
 
 export const TimelineActionSchema = z.discriminatedUnion('type', [
   z.object({
@@ -152,6 +187,16 @@ export const TimelineActionSchema = z.discriminatedUnion('type', [
     type: z.literal('UPDATE_VISUAL_EFFECTS'),
     filmGrain: z.boolean().optional(),
     vignette: z.boolean().optional(),
+  }),
+  z.object({
+    type: z.literal('SET_CAPTION_TEMPLATE'),
+    templateId: z.enum(CAPTION_TEMPLATE_IDS),
+    sceneId: z.string().min(1).optional(),
+  }),
+  z.object({
+    type: z.literal('SET_CLIP_KEYFRAMES'),
+    sceneId: z.string().min(1),
+    keyframes: z.array(ClipKeyframeSchema).min(1).max(20),
   }),
 ]);
 

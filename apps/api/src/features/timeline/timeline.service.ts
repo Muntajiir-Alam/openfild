@@ -5,6 +5,7 @@ import {
   AgentMacroId,
   CAMERA_MOTIONS,
   CAPTION_POSITIONS,
+  CAPTION_TEMPLATE_IDS,
   ProjectDTO,
   SFX_TYPES,
   TimelineState,
@@ -73,6 +74,21 @@ export async function saveProjectTimeline(
   return dto;
 }
 
+function isExplicitLockOverride(
+  instruction: string,
+  sceneNumber: number,
+  sceneId: string,
+): boolean {
+  const lower = instruction.toLowerCase();
+  const hasOverridePhrase =
+    /(even if locked|override|force|unlock|ignore lock)/i.test(lower);
+  if (!hasOverridePhrase) return false;
+  return (
+    new RegExp(`\\bscene\\s*#?${sceneNumber}\\b`, 'i').test(lower) ||
+    lower.includes(sceneId.toLowerCase())
+  );
+}
+
 function buildAgentEditSystemPrompt(timeline: TimelineState): string {
   const sceneSummary = timeline.visualTrack.map((clip, idx) => {
     const durationSec = (clip.durationInFrames / (timeline.fps || 30)).toFixed(2);
@@ -83,6 +99,14 @@ function buildAgentEditSystemPrompt(timeline: TimelineState): string {
       durationSec: Number(durationSec),
       cameraMotion: clip.cameraMotion,
       transition: clip.transition,
+      isLocked: Boolean(clip.isLocked || captionSeg?.isLocked),
+      manuallyEditedFields: [
+        ...(clip.manuallyEditedFields ?? []),
+        ...(captionSeg?.manuallyEditedFields ?? []),
+      ],
+      keyframesCount: clip.keyframes?.length ?? 0,
+      captionTemplate:
+        captionSeg?.captionTemplate ?? timeline.captionTrack.style.captionTemplate ?? null,
       narrationPreview: (captionSeg?.text ?? '').slice(0, 120),
       visualPromptPreview: (clip.visualPrompt ?? '').slice(0, 140),
     };
@@ -100,6 +124,11 @@ CURRENT TIMELINE STATE:
 - Scenes (ordered 1..N):
 ${JSON.stringify(sceneSummary, null, 2)}
 
+LOCKED CLIP / MANUAL OVERRIDE RESPECT RULE (CRITICAL):
+- Any scene where "isLocked": true is protected by the creator's manual override.
+- SKIP mutating any locked scene UNLESS the user explicitly authorizes overriding that specific scene (e.g., "Change Scene 2 even if locked" or "override lock on Scene 2").
+- Also respect "manuallyEditedFields" when picking global/multi-scene improvements: prefer modifying unlocked scenes or unedited properties.
+
 SUPPORTED ACTION TYPES (return ONLY actions matching these exact schemas):
 1. { "type": "UPDATE_SCENE_MOTION", "sceneId": "<exact sceneId>", "cameraMotion": "${CAMERA_MOTIONS.join(' | ')}" }
    - Tip: "faster zoom" or "energetic" -> "dynamic_action" or "zoom_in".
@@ -113,6 +142,9 @@ SUPPORTED ACTION TYPES (return ONLY actions matching these exact schemas):
 7. { "type": "TRIGGER_REGENERATE_VISUAL", "sceneId": "<exact sceneId>", "newVisualPrompt": "<detailed English prompt>" }
    - Use ONLY when the user explicitly asks to change/regenerate a scene's visual image/subject.
 8. { "type": "UPDATE_VISUAL_EFFECTS", "filmGrain"?: boolean, "vignette"?: boolean }
+9. { "type": "SET_CAPTION_TEMPLATE", "templateId": "${CAPTION_TEMPLATE_IDS.join(' | ')}", "sceneId"?: "<optional exact sceneId for per-scene override>" }
+10. { "type": "SET_CLIP_KEYFRAMES", "sceneId": "<exact sceneId>", "keyframes": [{ "frameOffset": <int >= 0>, "scale": <0.2..4>, "x": <-100..100>, "y": <-100..100>, "opacity": <0..1> }] }
+    - Convert timing like "at 1.5s" into frameOffset = Math.round(1.5 * ${timeline.fps}). Provide at least 2 keyframes (e.g. start at frameOffset 0 with scale 1.0 and target frameOffset with scale 1.25).
 
 STRICT OUTPUT JSON SHAPE:
 {
@@ -157,15 +189,42 @@ export async function runAgentTimelineEdit(params: {
     }));
 
   const validSceneIds = new Set(currentTimeline.visualTrack.map((c) => c.sceneId));
+  const sceneMetaById = new Map(
+    currentTimeline.visualTrack.map((c, idx) => {
+      const capSeg = currentTimeline.captionTrack.segments.find(
+        (s) => s.sceneId === c.sceneId,
+      );
+      return [
+        c.sceneId,
+        {
+          sceneNumber: idx + 1,
+          visualLocked: Boolean(c.isLocked),
+          captionLocked: Boolean(capSeg?.isLocked),
+        },
+      ];
+    }),
+  );
+
   const sanitizedActions = plan.actions.filter((action) => {
-    if ('sceneId' in action) {
-      return validSceneIds.has(action.sceneId);
+    if ('sceneId' in action && action.sceneId) {
+      if (!validSceneIds.has(action.sceneId)) return false;
+      const meta = sceneMetaById.get(action.sceneId);
+      if (!meta) return false;
+      const isCaptionAction = action.type === 'SET_CAPTION_TEMPLATE';
+      const locked = isCaptionAction
+        ? meta.captionLocked || meta.visualLocked
+        : meta.visualLocked;
+      if (locked && !isExplicitLockOverride(instruction, meta.sceneNumber, action.sceneId)) {
+        return false;
+      }
     }
     return true;
   });
 
   if (sanitizedActions.length === 0) {
-    throw new Error('AI Copilot did not produce any valid actions for existing scenes');
+    throw new Error(
+      'No editable unlocked scenes matched (locked clips protect manual edits unless explicitly overridden).',
+    );
   }
 
   const queuedJobIds: string[] = [];

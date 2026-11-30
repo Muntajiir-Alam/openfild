@@ -3,7 +3,10 @@ import {
   BrandKitCaptionTheme,
   CameraMotion,
   CaptionStyleConfig,
+  CaptionTemplateId,
+  ClipKeyframe,
   ClipTransition,
+  MediaType,
   SfxClip,
   TimelineState,
   VideoBrandKitInput,
@@ -38,10 +41,13 @@ export interface VideoSceneInput {
   id: string;
   orderIndex: number;
   mediaUrl: string;
+  mediaType?: MediaType;
   audioUrl: string;
   durationMs: number;
   cameraMotion: CameraMotion;
   transition?: ClipTransition;
+  keyframes?: ClipKeyframe[];
+  captionTemplate?: CaptionTemplateId | null;
   audioVolume?: number;
   wordTimestamps: WordTimestamp[];
 }
@@ -130,11 +136,15 @@ export function timelineStateToCompositionProps(
       id: vClip.sceneId,
       orderIndex: vClip.orderIndex ?? idx + 1,
       mediaUrl: vClip.mediaUrl ? resolve(vClip.mediaUrl) : '',
+      mediaType: vClip.mediaType ?? 'image',
       audioUrl:
         !controls.voiceover.muted && aClip?.audioUrl ? resolve(aClip.audioUrl) : '',
       durationMs,
       cameraMotion: vClip.cameraMotion,
       transition: vClip.transition,
+      keyframes: vClip.keyframes,
+      captionTemplate:
+        cSeg?.captionTemplate ?? timeline.captionTrack.style.captionTemplate ?? null,
       audioVolume: controls.voiceover.muted ? 0 : (aClip?.volume ?? 1),
       wordTimestamps: cSeg?.wordTimestamps ?? [],
     };

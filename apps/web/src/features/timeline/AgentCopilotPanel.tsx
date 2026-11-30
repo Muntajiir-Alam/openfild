@@ -1,9 +1,13 @@
-import { AgentMacroId, ProjectDTO } from '@studio/shared-types';
-import { Loader2, Send, Sparkles, Undo2 } from 'lucide-react';
+import { AgentMacroId, ProjectDTO, TimelineAction } from '@studio/shared-types';
+import { Lock, Loader2, RotateCcw, Send, Sparkles, Undo2 } from 'lucide-react';
 import { FormEvent, useState } from 'react';
 import { useAppDispatch, useAppSelector } from '@/app/store';
 import { useAgentEditProjectMutation } from '@/features/projects/projectsApi';
-import { applyAgentActions, undoTimeline } from './timelineSlice';
+import {
+  applyAgentActions,
+  revertAgentAction,
+  undoTimeline,
+} from './timelineSlice';
 
 interface AgentCopilotPanelProps {
   project: ProjectDTO;
@@ -48,6 +52,27 @@ const AGENT_MACROS: MacroPreset[] = [
   },
 ];
 
+function describeActionTarget(
+  action: TimelineAction,
+  sceneIndexById: Map<string, number>,
+): string {
+  if ('sceneId' in action && action.sceneId) {
+    const num = sceneIndexById.get(action.sceneId);
+    const sceneLabel = num ? `Scene ${num}` : action.sceneId.slice(-4);
+    if (action.type === 'SET_CAPTION_TEMPLATE') {
+      return `${action.templateId} (${sceneLabel})`;
+    }
+    if (action.type === 'SET_CLIP_KEYFRAMES') {
+      return `${action.keyframes.length} Keyframes (${sceneLabel})`;
+    }
+    return `${action.type} · ${sceneLabel}`;
+  }
+  if (action.type === 'SET_CAPTION_TEMPLATE') {
+    return `TEMPLATE: ${action.templateId} (Global)`;
+  }
+  return action.type;
+}
+
 export function AgentCopilotPanel({ project }: AgentCopilotPanelProps) {
   const dispatch = useAppDispatch();
   const present = useAppSelector((state) => state.timeline.present);
@@ -61,6 +86,10 @@ export function AgentCopilotPanel({ project }: AgentCopilotPanelProps) {
   const [agentEdit, { isLoading: isThinking }] = useAgentEditProjectMutation();
 
   if (!present) return null;
+
+  const sceneIndexById = new Map(
+    present.visualTrack.map((v, idx) => [v.sceneId, idx + 1]),
+  );
 
   const executeAgentRequest = async (params: {
     instructionText: string;
@@ -83,6 +112,7 @@ export function AgentCopilotPanel({ project }: AgentCopilotPanelProps) {
         applyAgentActions({
           summary: response.summary,
           actions: response.actions,
+          instructionText: params.instructionText,
         }),
       );
 
@@ -90,9 +120,14 @@ export function AgentCopilotPanel({ project }: AgentCopilotPanelProps) {
         setInstruction('');
       }
     } catch (err) {
-      setAgentError(
-        err instanceof Error ? err.message : 'AI Copilot failed to generate edits.',
-      );
+      const msg =
+        err && typeof err === 'object' && 'data' in err
+          ? ((err as { data?: { error?: { message?: string } } }).data?.error
+              ?.message ?? 'AI Copilot failed to generate edits.')
+          : err instanceof Error
+            ? err.message
+            : 'AI Copilot failed to generate edits.';
+      setAgentError(msg);
     } finally {
       setRunningMacroId(null);
     }
@@ -111,14 +146,15 @@ export function AgentCopilotPanel({ project }: AgentCopilotPanelProps) {
         <div className="rounded-xl border border-[#C8DEC9] bg-[#DCEADF] p-3">
           <p className="flex items-center gap-1.5 text-xs font-semibold text-[#15803D]">
             <Sparkles className="h-3.5 w-3.5" />
-            JSON-Driven AI Copilot
+            Agent-First + Surgical Lock Respect
           </p>
           <p className="mt-1 text-[11px] leading-relaxed text-[#111827]/80">
-            Click a 1-click Agent Macro below or type any edit instruction in English or Hinglish.
+            Locked clips (🔒) are protected automatically unless you say{' '}
+            <em>&quot;change Scene N even if locked&quot;</em>. Revert individual actions below.
           </p>
         </div>
 
-        {/* Copilot Feed Cards */}
+        {/* Copilot Feed Cards with Surgical Action Revert */}
         {agentFeed.length > 0 && (
           <div className="space-y-2">
             {agentFeed.slice(0, 4).map((batch, index) => (
@@ -132,8 +168,8 @@ export function AgentCopilotPanel({ project }: AgentCopilotPanelProps) {
                       {batch.summary}
                     </p>
                     <p className="mt-0.5 text-[10px] text-gray-400">
-                      {batch.actions.length} timeline update
-                      {batch.actions.length > 1 ? 's' : ''} ·{' '}
+                      {batch.actionRecords.length} action
+                      {batch.actionRecords.length > 1 ? 's' : ''} ·{' '}
                       {new Date(batch.timestamp).toLocaleTimeString()}
                     </p>
                   </div>
@@ -146,19 +182,54 @@ export function AgentCopilotPanel({ project }: AgentCopilotPanelProps) {
                       className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-[10px] font-semibold text-white transition hover:bg-white/20 disabled:opacity-40"
                     >
                       <Undo2 className="h-3 w-3 text-[#22C55E]" />
-                      Undo Macro
+                      Undo Batch
                     </button>
                   )}
                 </div>
 
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  {batch.actions.map((act, idx) => (
-                    <span
-                      key={`${act.type}-${idx}`}
-                      className="rounded-full bg-[#22C55E]/15 px-2 py-0.5 text-[10px] font-semibold text-[#22C55E]"
+                <div className="mt-2.5 space-y-1.5">
+                  {batch.actionRecords.map((rec) => (
+                    <div
+                      key={rec.id}
+                      className={`flex items-center justify-between gap-2 rounded-lg border px-2 py-1 text-[10px] ${
+                        rec.reverted
+                          ? 'border-white/5 bg-white/5 text-gray-500 line-through'
+                          : rec.skippedLocked
+                            ? 'border-amber-400/30 bg-amber-500/10 text-amber-200'
+                            : 'border-[#22C55E]/20 bg-[#152019] text-[#22C55E]'
+                      }`}
                     >
-                      {act.type}
-                    </span>
+                      <span className="truncate font-semibold">
+                        {describeActionTarget(rec.action, sceneIndexById)}
+                      </span>
+
+                      {rec.skippedLocked ? (
+                        <span className="inline-flex shrink-0 items-center gap-1 text-[9px] text-amber-300">
+                          <Lock className="h-2.5 w-2.5" />
+                          Skipped (Locked)
+                        </span>
+                      ) : rec.reverted ? (
+                        <span className="shrink-0 text-[9px] text-gray-400">
+                          Reverted
+                        </span>
+                      ) : rec.inversePatch ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            dispatch(
+                              revertAgentAction({
+                                batchId: batch.id,
+                                actionRecordId: rec.id,
+                              }),
+                            )
+                          }
+                          className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-[9px] font-semibold text-white hover:bg-white/20"
+                        >
+                          <RotateCcw className="h-2.5 w-2.5 text-[#22C55E]" />
+                          Revert
+                        </button>
+                      ) : null}
+                    </div>
                   ))}
                 </div>
               </div>
@@ -214,7 +285,7 @@ export function AgentCopilotPanel({ project }: AgentCopilotPanelProps) {
             rows={2}
             value={instruction}
             onChange={(e) => setInstruction(e.target.value)}
-            placeholder='e.g. "Make scene 2 zoom faster and add a whoosh SFX before scene 3"'
+            placeholder='e.g. "Punch-in zoom on Scene 3 at 1.5s" or "Apply NEON_GLOW captions"'
             className="w-full rounded-xl border border-[#E6EBE8] bg-[#F5F7F6] px-3 py-2 text-xs text-[#111827] placeholder-gray-400 focus:border-[#22C55E] focus:bg-white focus:outline-none"
           />
           <button

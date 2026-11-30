@@ -20,18 +20,25 @@ import {
   X,
   ZoomIn,
 } from 'lucide-react';
-import { MouseEvent as ReactMouseEvent, useMemo, useRef, useState } from 'react';
+import { MouseEvent as ReactMouseEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { useAppDispatch, useAppSelector } from '@/app/store';
-import { useRegenerateSceneVisualMutation } from '@/features/scenes/scenesApi';
+import {
+  useAttachMediaToSceneMutation,
+  useRegenerateSceneVisualMutation,
+} from '@/features/scenes/scenesApi';
 import {
   addSfxClip,
+  clearHighlightedClips,
   removeSfxClip,
   reorderVisualClips,
   setSelectedClipId,
+  setSelectedKeyframeOffset,
   setZoomLevel,
+  toggleClipLock,
   toggleTrackLock,
   toggleTrackMute,
   trimVisualClip,
+  updateVisualClip,
 } from './timelineSlice';
 
 interface TimelineDockProps {
@@ -58,7 +65,27 @@ export function TimelineDock({ onSeekFrame, scenes = [], projectId }: TimelineDo
   const currentFrame = useAppSelector((state) => state.timeline.currentFrame);
   const zoomLevel = useAppSelector((state) => state.timeline.zoomLevel);
   const selectedClipId = useAppSelector((state) => state.timeline.selectedClipId);
+  const highlightedClipIds = useAppSelector(
+    (state) => state.timeline.highlightedClipIds,
+  );
   const [regenerateVisual] = useRegenerateSceneVisualMutation();
+  const [attachMediaToScene] = useAttachMediaToSceneMutation();
+  const [fileDropTargetSceneId, setFileDropTargetSceneId] = useState<string | null>(
+    null,
+  );
+
+  useEffect(() => {
+    if (highlightedClipIds.length === 0) return;
+    const timer = setTimeout(() => {
+      dispatch(clearHighlightedClips());
+    }, 2000);
+    return () => clearTimeout(timer);
+  }, [highlightedClipIds, dispatch]);
+
+  const highlightedSet = useMemo(
+    () => new Set(highlightedClipIds),
+    [highlightedClipIds],
+  );
 
   const sceneStatusById = useMemo(
     () => new Map(scenes.map((s) => [s.id, s.status])),
@@ -290,46 +317,114 @@ export function TimelineDock({ onSeekFrame, scenes = [], projectId }: TimelineDo
                 const left = Math.round(seg.startFrame * pxPerFrame);
                 const width = Math.max(28, Math.round(seg.durationInFrames * pxPerFrame) - 3);
                 const isSelected = selectedClipId === seg.sceneId;
+                const isHighlighted = highlightedSet.has(seg.sceneId);
 
                 return (
-                  <button
+                  <div
                     key={seg.id}
-                    type="button"
                     onClick={() => {
                       dispatch(setSelectedClipId(seg.sceneId));
                       onSeekFrame(seg.startFrame);
                     }}
                     style={{ left: `${left}px`, width: `${width}px` }}
-                    className={`absolute top-2 flex h-8 items-center gap-1.5 overflow-hidden rounded-full px-2.5 text-left text-[11px] font-semibold transition ${
+                    className={`group absolute top-2 flex h-8 cursor-pointer items-center justify-between gap-1 overflow-hidden rounded-full px-2.5 text-left text-[11px] font-semibold transition ${
                       present.trackControls.captions.muted
                         ? 'bg-gray-800 text-gray-500 opacity-50'
                         : isSelected
                           ? 'bg-[#22C55E] text-[#0C140F] ring-2 ring-white'
                           : 'bg-[#FEF3C7] text-[#92400E] hover:brightness-95'
-                    }`}
+                    } ${isHighlighted ? 'ring-2 ring-emerald-400 animate-pulse' : ''}`}
                   >
-                    <span className="shrink-0 font-bold">#{idx + 1}</span>
-                    <span className="truncate">{seg.text || 'Captions'}</span>
-                  </button>
+                    <div className="flex min-w-0 items-center gap-1">
+                      <span className="shrink-0 font-bold">#{idx + 1}</span>
+                      {seg.captionTemplate && (
+                        <span className="shrink-0 rounded bg-black/15 px-1 text-[8px] font-bold uppercase">
+                          {seg.captionTemplate.slice(0, 4)}
+                        </span>
+                      )}
+                      <span className="truncate">{seg.text || 'Captions'}</span>
+                    </div>
+                    <button
+                      type="button"
+                      title={
+                        seg.isLocked
+                          ? 'Unlock caption segment'
+                          : 'Lock caption segment from AI edits'
+                      }
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        dispatch(
+                          toggleClipLock({ track: 'captions', id: seg.sceneId }),
+                        );
+                      }}
+                      className={`shrink-0 rounded-full p-0.5 transition ${
+                        seg.isLocked
+                          ? 'bg-[#0C140F] text-[#22C55E] opacity-100'
+                          : 'opacity-0 group-hover:opacity-75 hover:bg-black/10'
+                      }`}
+                    >
+                      {seg.isLocked ? (
+                        <Lock className="h-2.5 w-2.5" />
+                      ) : (
+                        <Unlock className="h-2.5 w-2.5" />
+                      )}
+                    </button>
+                  </div>
                 );
               })}
             </div>
 
-            {/* Track 2: Visuals (Filmstrip + Drag Reorder + Edge Trim) */}
+            {/* Track 2: Visuals (Filmstrip + Drag Reorder + Edge Trim + Keyframes + Lock) */}
             <div className="relative h-12 border-b border-white/5 bg-[#0E1812]">
               {present.visualTrack.map((clip) => {
                 const left = Math.round(clip.startFrame * pxPerFrame);
                 const width = Math.max(36, Math.round(clip.durationInFrames * pxPerFrame) - 3);
                 const isSelected = selectedClipId === clip.sceneId;
                 const isFailed = sceneStatusById.get(clip.sceneId) === 'FAILED';
+                const isHighlighted = highlightedSet.has(clip.sceneId);
+                const hasManualEdits = (clip.manuallyEditedFields?.length ?? 0) > 0;
 
                 return (
                   <div
                     key={clip.id}
-                    draggable={!present.trackControls.visuals.locked}
+                    draggable={!present.trackControls.visuals.locked && !clip.isLocked}
                     onDragStart={() => setDraggedSceneId(clip.sceneId)}
-                    onDragOver={(e) => e.preventDefault()}
-                    onDrop={() => {
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      if (e.dataTransfer.types.includes('Files')) {
+                        setFileDropTargetSceneId(clip.sceneId);
+                      }
+                    }}
+                    onDragLeave={() => {
+                      if (fileDropTargetSceneId === clip.sceneId) {
+                        setFileDropTargetSceneId(null);
+                      }
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setFileDropTargetSceneId(null);
+                      const droppedFile = e.dataTransfer.files?.[0];
+                      if (droppedFile && projectId) {
+                        void attachMediaToScene({
+                          sceneId: clip.sceneId,
+                          projectId,
+                          file: droppedFile,
+                        })
+                          .unwrap()
+                          .then((updatedScene) => {
+                            if (updatedScene.mediaUrl) {
+                              dispatch(
+                                updateVisualClip({
+                                  sceneId: clip.sceneId,
+                                  mediaUrl: updatedScene.mediaUrl,
+                                  mediaType: updatedScene.mediaType,
+                                }),
+                              );
+                            }
+                          });
+                        return;
+                      }
+
                       if (draggedSceneId && draggedSceneId !== clip.sceneId) {
                         dispatch(
                           reorderVisualClips({
@@ -346,19 +441,31 @@ export function TimelineDock({ onSeekFrame, scenes = [], projectId }: TimelineDo
                     }}
                     style={{ left: `${left}px`, width: `${width}px` }}
                     className={`group absolute top-1.5 flex h-9 cursor-pointer items-center overflow-hidden rounded-xl border transition ${
-                      isFailed
-                        ? 'border-[#EF4444] ring-1 ring-[#EF4444]/50'
-                        : isSelected
-                          ? 'border-[#22C55E] ring-2 ring-[#22C55E]/40'
-                          : 'border-white/15 hover:border-white/40'
+                      fileDropTargetSceneId === clip.sceneId
+                        ? 'border-[#22C55E] ring-2 ring-[#22C55E] bg-[#152019]'
+                        : isHighlighted
+                          ? 'border-emerald-400 ring-2 ring-emerald-400 animate-pulse shadow-[0_0_16px_rgba(34,197,94,0.45)]'
+                          : isFailed
+                            ? 'border-[#EF4444] ring-1 ring-[#EF4444]/50'
+                            : isSelected
+                              ? 'border-[#22C55E] ring-2 ring-[#22C55E]/40'
+                              : clip.isLocked
+                                ? 'border-[#22C55E]/50'
+                                : 'border-white/15 hover:border-white/40'
                     } ${present.trackControls.visuals.muted ? 'opacity-45' : ''}`}
                   >
                     {clip.mediaUrl ? (
-                      <img
-                        src={clip.mediaUrl}
-                        alt={`Scene ${clip.orderIndex}`}
-                        className="h-full w-10 shrink-0 object-cover"
-                      />
+                      clip.mediaType === 'video' ? (
+                        <div className="flex h-full w-10 shrink-0 items-center justify-center bg-[#0D1710] text-[9px] font-bold text-[#22C55E]">
+                          MP4
+                        </div>
+                      ) : (
+                        <img
+                          src={clip.mediaUrl}
+                          alt={`Scene ${clip.orderIndex}`}
+                          className="h-full w-10 shrink-0 object-cover"
+                        />
+                      )
                     ) : (
                       <div className="flex h-full w-8 shrink-0 items-center justify-center bg-[#152019] text-[10px] text-gray-400">
                         {isFailed ? (
@@ -369,9 +476,40 @@ export function TimelineDock({ onSeekFrame, scenes = [], projectId }: TimelineDo
                       </div>
                     )}
                     <div className="flex min-w-0 flex-1 flex-col justify-center bg-[#152019] px-2 h-full">
-                      <span className="truncate text-[10px] font-semibold text-white">
-                        S{clip.orderIndex} · {isFailed ? 'Failed' : clip.cameraMotion}
-                      </span>
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="truncate text-[10px] font-semibold text-white">
+                          S{clip.orderIndex} · {isFailed ? 'Failed' : clip.cameraMotion}
+                        </span>
+                        <button
+                          type="button"
+                          title={
+                            clip.isLocked
+                              ? 'Unlock clip for AI Copilot'
+                              : hasManualEdits
+                                ? `Lock clip (${clip.manuallyEditedFields?.join(', ')} edited)`
+                                : 'Lock clip from AI edits'
+                          }
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            dispatch(
+                              toggleClipLock({ track: 'visuals', id: clip.sceneId }),
+                            );
+                          }}
+                          className={`shrink-0 rounded p-0.5 transition ${
+                            clip.isLocked
+                              ? 'bg-[#22C55E]/20 text-[#22C55E]'
+                              : hasManualEdits
+                                ? 'text-amber-300 opacity-85 hover:opacity-100'
+                                : 'text-gray-400 opacity-0 group-hover:opacity-100 hover:text-white'
+                          }`}
+                        >
+                          {clip.isLocked ? (
+                            <Lock className="h-2.5 w-2.5" />
+                          ) : (
+                            <Unlock className="h-2.5 w-2.5" />
+                          )}
+                        </button>
+                      </div>
                       {isFailed && projectId ? (
                         <button
                           type="button"
@@ -391,9 +529,39 @@ export function TimelineDock({ onSeekFrame, scenes = [], projectId }: TimelineDo
                       ) : (
                         <span className="font-mono text-[9px] text-[#22C55E]">
                           {(clip.durationInFrames / fps).toFixed(1)}s
+                          {clip.keyframes && clip.keyframes.length > 0
+                            ? ` · ${clip.keyframes.length}◆`
+                            : ''}
                         </span>
                       )}
                     </div>
+
+                    {/* Clickable Keyframe Diamond Markers */}
+                    {clip.keyframes && clip.keyframes.length > 0 && (
+                      <div className="pointer-events-none absolute inset-x-0 bottom-0.5 h-2.5">
+                        {clip.keyframes.map((kf) => {
+                          const kfLeft = Math.max(
+                            4,
+                            Math.min(width - 10, Math.round(kf.frameOffset * pxPerFrame)),
+                          );
+                          return (
+                            <button
+                              key={`kf-${clip.sceneId}-${kf.frameOffset}`}
+                              type="button"
+                              title={`Keyframe @ ${(kf.frameOffset / fps).toFixed(2)}s (scale ${kf.scale}x)`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                dispatch(setSelectedClipId(clip.sceneId));
+                                dispatch(setSelectedKeyframeOffset(kf.frameOffset));
+                                onSeekFrame(clip.startFrame + kf.frameOffset);
+                              }}
+                              style={{ left: `${kfLeft}px` }}
+                              className="pointer-events-auto absolute bottom-0 h-2 w-2 -translate-x-1/2 rotate-45 border border-[#0C140F] bg-[#FACC15] shadow-sm transition hover:scale-125 hover:bg-[#22C55E]"
+                            />
+                          );
+                        })}
+                      </div>
+                    )}
 
                     {/* Right Edge Trim Handle */}
                     <div
@@ -463,7 +631,26 @@ export function TimelineDock({ onSeekFrame, scenes = [], projectId }: TimelineDo
                   >
                     <span className="h-2 w-2 rotate-45 bg-[#22C55E]" />
                     <span>{sfx.sfxType}</span>
-                    {!present.trackControls.sfx.locked && (
+                    <button
+                      type="button"
+                      title={sfx.isLocked ? 'Unlock SFX' : 'Lock SFX'}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        dispatch(toggleClipLock({ track: 'sfx', id: sfx.id }));
+                      }}
+                      className={`rounded-full p-0.5 ${
+                        sfx.isLocked
+                          ? 'text-white'
+                          : 'text-[#22C55E]/70 hover:text-white'
+                      }`}
+                    >
+                      {sfx.isLocked ? (
+                        <Lock className="h-2.5 w-2.5" />
+                      ) : (
+                        <Unlock className="h-2.5 w-2.5" />
+                      )}
+                    </button>
+                    {!present.trackControls.sfx.locked && !sfx.isLocked && (
                       <button
                         type="button"
                         aria-label={`Remove ${sfx.sfxType}`}

@@ -6,6 +6,7 @@ import * as vaultController from './vault.controller';
 import {
   createBrandKitBodySchema,
   createCharacterBodySchema,
+  createIngredientBodySchema,
   updateBrandKitBodySchema,
   updateCharacterBodySchema,
   vaultIdParamsSchema,
@@ -21,6 +22,21 @@ const logoUpload = multer({
       cb(null, true);
     } else {
       cb(new Error('Only PNG and WebP logos are allowed'));
+    }
+  },
+});
+
+const ingredientUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: 10 * 1024 * 1024, // 10MB max
+  },
+  fileFilter: (_req, file, cb) => {
+    const allowed = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp'];
+    if (allowed.includes(file.mimetype)) {
+      cb(null, true);
+    } else {
+      cb(new Error('Only PNG, JPG, and WebP images are allowed for ingredients'));
     }
   },
 });
@@ -72,6 +88,20 @@ router.post(
   validateRequest({ params: vaultIdParamsSchema }),
   logoUpload.single('logo'),
   asyncHandler(vaultController.uploadBrandKitLogo),
+);
+
+// Ingredients (Visual Reference Vault)
+router.get('/ingredients', asyncHandler(vaultController.listIngredients));
+router.post(
+  '/ingredients',
+  ingredientUpload.single('file'),
+  validateRequest({ body: createIngredientBodySchema }),
+  asyncHandler(vaultController.createIngredient),
+);
+router.delete(
+  '/ingredients/:id',
+  validateRequest({ params: vaultIdParamsSchema }),
+  asyncHandler(vaultController.deleteIngredient),
 );
 
 export const vaultRoutes = router;
