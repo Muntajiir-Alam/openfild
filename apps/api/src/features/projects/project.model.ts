@@ -31,6 +31,7 @@ export interface IProjectAutoPilot {
 }
 
 export interface IProject extends Document {
+  userId?: Types.ObjectId | null;
   title: string;
   rawScript: string;
   stylePreset: string;
@@ -103,6 +104,7 @@ const autoPilotSubSchema = new Schema<IProjectAutoPilot>(
 
 const projectSchema = new Schema<IProject>(
   {
+    userId: { type: Schema.Types.ObjectId, ref: 'User', default: null, index: true },
     title: { type: String, required: true, trim: true, maxlength: 200 },
     rawScript: { type: String, required: true },
     stylePreset: { type: String, required: true, default: 'dark_documentary' },

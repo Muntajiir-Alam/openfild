@@ -1,4 +1,10 @@
-import { useAppSelector } from './app/store';
+import { Loader2 } from 'lucide-react';
+import { useEffect } from 'react';
+import { useAppDispatch, useAppSelector } from './app/store';
+import { AuthView } from './features/auth/AuthView';
+import { useGetMeQuery } from './features/auth/authApi';
+import { clearCredentials, setAuthUser } from './features/auth/authSlice';
+import { resetWorkspaceSession } from './features/auth/resetWorkspace';
 import { BatchFactoryPage } from './features/batches/BatchFactoryPage';
 import { DashboardBento } from './features/dashboard/components/DashboardBento';
 import { FloatingRenderPill } from './features/jobs/FloatingRenderPill';
@@ -13,8 +19,65 @@ import { CommandPalette } from './shared/ui/CommandPalette';
 import { TopBar } from './shared/ui/TopBar';
 
 export function App() {
+  const dispatch = useAppDispatch();
+  const token = useAppSelector((state) => state.auth.token);
+  const authUser = useAppSelector((state) => state.auth.user);
   const activeProjectId = useAppSelector((state) => state.projects.activeProjectId);
   const activeView = useAppSelector((state) => state.projects.activeView);
+
+  const {
+    data: meData,
+    isLoading: isVerifyingSession,
+    isError: isSessionInvalid,
+  } = useGetMeQuery(undefined, {
+    skip: !token,
+  });
+
+  useEffect(() => {
+    if (meData) {
+      dispatch(setAuthUser(meData));
+    }
+  }, [dispatch, meData]);
+
+  useEffect(() => {
+    if (token && isSessionInvalid) {
+      dispatch(clearCredentials());
+      resetWorkspaceSession(dispatch);
+    }
+  }, [dispatch, isSessionInvalid, token]);
+
+  const effectiveUser = authUser ?? meData ?? null;
+
+  useEffect(() => {
+    if (
+      token &&
+      effectiveUser &&
+      (window.location.pathname === '/login' || window.location.pathname === '/register')
+    ) {
+      window.history.replaceState({}, '', '/');
+    }
+  }, [effectiveUser, token]);
+
+  if (!token) {
+    return <AuthView />;
+  }
+
+  if (!effectiveUser && isVerifyingSession) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#0B120D] text-white">
+        <div className="flex items-center gap-3 rounded-2xl border border-white/10 bg-[#152019] px-5 py-3.5 shadow-xl">
+          <Loader2 className="h-5 w-5 animate-spin text-[#22C55E]" />
+          <span className="text-sm font-medium text-gray-200">
+            Restoring your StudioFlow session...
+          </span>
+        </div>
+      </div>
+    );
+  }
+
+  if (!effectiveUser) {
+    return <AuthView />;
+  }
 
   const renderMainContent = () => {
     switch (activeView) {

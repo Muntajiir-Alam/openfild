@@ -36,6 +36,8 @@ const envSchema = z.object({
   PUBLIC_BASE_URL: z.string().default(''),
   FRONTEND_URL: z.string().default('http://localhost:3000'),
   API_AUTH_KEY: z.string().optional().default(''),
+  JWT_SECRET: z.string().optional().default(''),
+  JWT_EXPIRES_IN_DAYS: z.coerce.number().int().positive().default(7),
   TOKEN_ENCRYPTION_KEY: z.string().optional().default(''),
   YOUTUBE_CLIENT_ID: z.string().optional().default(''),
   YOUTUBE_CLIENT_SECRET: z.string().optional().default(''),

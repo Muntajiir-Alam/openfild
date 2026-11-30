@@ -5,6 +5,7 @@ import {
   Layers,
   LayoutDashboard,
   ListChecks,
+  LogOut,
   Palette,
   Plus,
   Search,
@@ -13,6 +14,9 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useAppDispatch, useAppSelector } from '@/app/store';
+import { useLogoutMutation } from '@/features/auth/authApi';
+import { clearCredentials } from '@/features/auth/authSlice';
+import { resetWorkspaceSession } from '@/features/auth/resetWorkspace';
 import {
   useDeleteProjectMutation,
   useGetProjectsQuery,
@@ -41,10 +45,34 @@ export function AppSidebar() {
   const activeView = useAppSelector((state) => state.projects.activeView);
   const searchQuery = useAppSelector((state) => state.projects.searchQuery);
   const liveProgressByJobId = useAppSelector((state) => state.jobs.liveProgressByJobId);
+  const authUser = useAppSelector((state) => state.auth.user);
 
   const { data: projects = [] } = useGetProjectsQuery();
   const { data: socialAccounts = [] } = useGetSocialAccountsQuery();
   const [deleteProject] = useDeleteProjectMutation();
+  const [logout] = useLogoutMutation();
+
+  const userInitials = authUser?.name
+    ? authUser.name
+        .trim()
+        .split(/\s+/)
+        .slice(0, 2)
+        .map((part) => part[0]?.toUpperCase() ?? '')
+        .join('')
+    : '';
+
+  const handleLogout = async () => {
+    try {
+      await logout().unwrap();
+    } catch {
+      // Stateless token logout fallback
+    }
+    dispatch(clearCredentials());
+    resetWorkspaceSession(dispatch);
+    if (window.location.pathname !== '/login') {
+      window.history.replaceState({}, '', '/login');
+    }
+  };
 
   const activeRenderCount =
     Object.values(liveProgressByJobId).filter(
@@ -315,14 +343,27 @@ export function AppSidebar() {
           Settings
         </button>
 
-        <div className="flex items-center gap-2.5 rounded-xl bg-[#121C16] px-3 py-2 border border-white/5">
+        <div className="flex items-center gap-2.5 rounded-xl border border-white/5 bg-[#121C16] px-3 py-2">
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#22C55E] to-[#15803D] text-xs font-bold text-[#0C140F]">
-            <Film className="h-4 w-4" />
+            {userInitials || <Film className="h-4 w-4" />}
           </div>
           <div className="min-w-0 flex-1">
-            <p className="truncate text-xs font-semibold text-white">Creator Workspace</p>
-            <p className="truncate text-[10px] text-gray-400">Zero-Cost Stack</p>
+            <p className="truncate text-xs font-semibold text-white">
+              {authUser?.name ?? 'Creator Workspace'}
+            </p>
+            <p className="truncate text-[10px] text-gray-400">
+              {authUser?.email ?? 'Zero-Cost Stack'}
+            </p>
           </div>
+          <button
+            type="button"
+            onClick={() => void handleLogout()}
+            title="Sign out"
+            aria-label="Sign out"
+            className="rounded-lg p-1.5 text-gray-400 transition hover:bg-red-500/15 hover:text-red-400"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+          </button>
         </div>
       </div>
     </aside>

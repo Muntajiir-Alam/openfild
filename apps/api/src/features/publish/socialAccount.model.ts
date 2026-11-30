@@ -1,4 +1,4 @@
-import mongoose, { Document, Model, Schema } from 'mongoose';
+import mongoose, { Document, Model, Schema, Types } from 'mongoose';
 import {
   PUBLISH_PLATFORMS,
   PublishPlatform,
@@ -6,6 +6,7 @@ import {
 } from '@studio/shared-types';
 
 export interface ISocialAccount extends Document {
+  userId?: Types.ObjectId | null;
   platform: PublishPlatform;
   accountName: string;
   platformAccountId: string;
@@ -19,6 +20,12 @@ export interface ISocialAccount extends Document {
 
 const socialAccountSchema = new Schema<ISocialAccount>(
   {
+    userId: {
+      type: Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+      index: true,
+    },
     platform: {
       type: String,
       enum: PUBLISH_PLATFORMS,
@@ -38,7 +45,10 @@ const socialAccountSchema = new Schema<ISocialAccount>(
   },
 );
 
-socialAccountSchema.index({ platform: 1, platformAccountId: 1 }, { unique: true });
+socialAccountSchema.index(
+  { userId: 1, platform: 1, platformAccountId: 1 },
+  { unique: true },
+);
 
 export const SocialAccountModel: Model<ISocialAccount> =
   mongoose.model<ISocialAccount>('SocialAccount', socialAccountSchema);

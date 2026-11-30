@@ -10,6 +10,7 @@ import {
   ProjectStatus,
   TriggerAnalyticsSyncResponse,
 } from '@studio/shared-types';
+import { Types } from 'mongoose';
 import { getSharedRedisClient } from '../../config/redis';
 import { AppError } from '../../shared/middleware/error-handler';
 import { JobModel } from '../jobs/job.model';
@@ -134,7 +135,17 @@ async function readQueueHealth(): Promise<AnalyticsQueueHealth> {
 
 export async function getAnalyticsOverview(
   range: AnalyticsRange = '7d',
+  userId?: string,
 ): Promise<AnalyticsOverviewDTO> {
+  const userObjectId = userId ? new Types.ObjectId(userId) : null;
+  const projectFilter = userObjectId ? { userId: userObjectId } : {};
+  const userProjectIds = userObjectId
+    ? await ProjectModel.find(projectFilter).distinct('_id')
+    : null;
+  const projectRefFilter = userProjectIds
+    ? { projectId: { $in: userProjectIds } }
+    : {};
+
   const now = new Date();
   const rangeDays = parseRangeDays(range);
   const currentStart = new Date(now);
@@ -164,17 +175,22 @@ export async function getAnalyticsOverview(
     redisLastSynced,
     latestSnapshot,
   ] = await Promise.all([
-    ProjectModel.countDocuments({ status: 'DONE' }),
-    ProjectModel.countDocuments({ status: 'DONE', updatedAt: { $gte: currentStart } }),
+    ProjectModel.countDocuments({ ...projectFilter, status: 'DONE' }),
     ProjectModel.countDocuments({
+      ...projectFilter,
+      status: 'DONE',
+      updatedAt: { $gte: currentStart },
+    }),
+    ProjectModel.countDocuments({
+      ...projectFilter,
       status: 'DONE',
       updatedAt: { $gte: prevStart, $lt: currentStart },
     }),
-    JobModel.countDocuments(),
-    JobModel.countDocuments({ status: 'FAILED' }),
-    PublishLogModel.countDocuments({ status: 'SCHEDULED' }),
+    JobModel.countDocuments(projectRefFilter),
+    JobModel.countDocuments({ ...projectRefFilter, status: 'FAILED' }),
+    PublishLogModel.countDocuments({ ...projectRefFilter, status: 'SCHEDULED' }),
     PublishLogModel.aggregate<{ totalViews: number }>([
-      { $match: { status: 'PUBLISHED' } },
+      { $match: { ...projectRefFilter, status: 'PUBLISHED' } },
       {
         $group: {
           _id: null,
@@ -183,7 +199,7 @@ export async function getAnalyticsOverview(
       },
     ]),
     PublishLogModel.aggregate<{ _id: string; totalViews: number }>([
-      { $match: { status: 'PUBLISHED' } },
+      { $match: { ...projectRefFilter, status: 'PUBLISHED' } },
       {
         $group: {
           _id: { $toString: '$projectId' },
@@ -191,16 +207,21 @@ export async function getAnalyticsOverview(
         },
       },
     ]),
-    AnalyticsSnapshotModel.find({ date: { $gte: rangeStartKey } }).sort({ date: 1 }),
-    ProjectModel.find({ status: 'DONE', updatedAt: { $gte: currentStart } }).select(
-      'updatedAt',
-    ),
+    userObjectId
+      ? Promise.resolve([])
+      : AnalyticsSnapshotModel.find({ date: { $gte: rangeStartKey } }).sort({ date: 1 }),
+    ProjectModel.find({
+      ...projectFilter,
+      status: 'DONE',
+      updatedAt: { $gte: currentStart },
+    }).select('updatedAt'),
     SceneModel.aggregate<{
       _id: null;
       totalScenes: number;
       audioReadyCount: number;
       visualsReadyCount: number;
     }>([
+      ...(userProjectIds ? [{ $match: { projectId: { $in: userProjectIds } } }] : []),
       {
         $group: {
           _id: null,
@@ -214,8 +235,11 @@ export async function getAnalyticsOverview(
         },
       },
     ]),
-    ProjectModel.find().sort({ createdAt: -1 }).limit(6),
-    SocialAccountModel.find({ isConnected: true }),
+    ProjectModel.find(projectFilter).sort({ createdAt: -1 }).limit(6),
+    SocialAccountModel.find({
+      ...(userObjectId ? { userId: userObjectId } : {}),
+      isConnected: true,
+    }),
     readQueueHealth(),
     getSharedRedisClient()
       .get(ANALYTICS_LAST_SYNC_REDIS_KEY)
@@ -273,7 +297,7 @@ export async function getAnalyticsOverview(
   };
 
   // Style Performance aggregation (grouping projects by stylePreset + joining PublishLog views)
-  const allProjectsForStyle = await ProjectModel.find().select('_id stylePreset');
+  const allProjectsForStyle = await ProjectModel.find(projectFilter).select('_id stylePreset');
   const styleBucket = new Map<string, { videoCount: number; totalViews: number }>();
   for (const proj of allProjectsForStyle) {
     const entry = styleBucket.get(proj.stylePreset) ?? {

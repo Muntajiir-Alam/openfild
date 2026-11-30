@@ -2,6 +2,7 @@ import { PublishLogDTO } from '@studio/shared-types';
 import { Types } from 'mongoose';
 import { BadRequestError, NotFoundError } from '../../shared/middleware/error-handler';
 import { emitJobProgress, emitPublishStatus } from '../../shared/realtime/emitter';
+import { assertProjectOwnership, findOwnedProject } from '../auth/ownership';
 import { getPublishQueue } from '../jobs/job.queues';
 import { attachQueueJobId, createJobRecord } from '../jobs/job.service';
 import { ProjectModel } from '../projects/project.model';
@@ -68,18 +69,22 @@ async function enqueuePublishLog(
   });
 }
 
-export async function listPublishLogsByProject(projectId: string): Promise<PublishLogDTO[]> {
+export async function listPublishLogsByProject(
+  projectId: string,
+  userId?: string,
+): Promise<PublishLogDTO[]> {
+  await assertProjectOwnership(projectId, userId);
   const docs = await PublishLogModel.find({
     projectId: new Types.ObjectId(projectId),
   }).sort({ createdAt: -1 });
   return docs.map(toPublishLogDTO);
 }
 
-export async function createPublishLog(input: CreatePublishLogBody): Promise<PublishLogDTO> {
-  const projectExists = await ProjectModel.exists({ _id: input.projectId });
-  if (!projectExists) {
-    throw new NotFoundError('Project', input.projectId);
-  }
+export async function createPublishLog(
+  input: CreatePublishLogBody,
+  userId?: string,
+): Promise<PublishLogDTO> {
+  await assertProjectOwnership(input.projectId, userId);
 
   const doc = await PublishLogModel.create({
     projectId: new Types.ObjectId(input.projectId),
@@ -98,11 +103,9 @@ export async function createPublishLog(input: CreatePublishLogBody): Promise<Pub
 export async function publishProject(
   projectId: string,
   input: PublishProjectBody,
+  userId?: string,
 ): Promise<PublishLogDTO[]> {
-  const project = await ProjectModel.findById(projectId);
-  if (!project) {
-    throw new NotFoundError('Project', projectId);
-  }
+  const project = await findOwnedProject(projectId, userId);
 
   if (!project.finalVideoUrl) {
     throw new BadRequestError(
@@ -111,7 +114,13 @@ export async function publishProject(
   }
 
   const uniquePlatforms = Array.from(new Set(input.platforms));
+  const ownerFilter = project.userId
+    ? { userId: project.userId }
+    : userId
+      ? { userId: new Types.ObjectId(userId) }
+      : {};
   const connectedAccounts = await SocialAccountModel.find({
+    ...ownerFilter,
     platform: { $in: uniquePlatforms },
     isConnected: true,
   });
@@ -148,14 +157,17 @@ export async function publishProject(
   return createdLogs.map(toPublishLogDTO);
 }
 
-export async function retryPublishLog(logId: string): Promise<PublishLogDTO> {
+export async function retryPublishLog(
+  logId: string,
+  userId?: string,
+): Promise<PublishLogDTO> {
   const log = await PublishLogModel.findById(logId);
   if (!log) {
     throw new NotFoundError('PublishLog', logId);
   }
 
-  const project = await ProjectModel.findById(log.projectId);
-  if (!project || !project.finalVideoUrl) {
+  const project = await findOwnedProject(log.projectId, userId);
+  if (!project.finalVideoUrl) {
     throw new BadRequestError('Project rendered MP4 is missing');
   }
 

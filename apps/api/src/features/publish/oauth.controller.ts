@@ -1,10 +1,27 @@
 import { Request, Response } from 'express';
 import { google } from 'googleapis';
+import { Types } from 'mongoose';
 import { env } from '../../config/env';
-import { BadRequestError, NotFoundError } from '../../shared/middleware/error-handler';
+import { AppError, BadRequestError, NotFoundError } from '../../shared/middleware/error-handler';
 import { encrypt } from '../../shared/tokenCrypto';
 import { sendSuccess } from '../../shared/utils/http';
+import { AuthenticatedRequest, requireAuthUserId } from '../auth/auth.middleware';
+import { signOAuthState, verifyAuthToken, verifyOAuthState } from '../auth/auth.service';
 import { SocialAccountModel, toSocialAccountDTO } from './socialAccount.model';
+
+function resolveOAuthUserId(req: AuthenticatedRequest): string {
+  if (req.authUser?.id) {
+    return req.authUser.id;
+  }
+  const queryToken = typeof req.query.token === 'string' ? req.query.token.trim() : '';
+  if (queryToken) {
+    const payload = verifyAuthToken(queryToken);
+    if (payload?.sub) {
+      return payload.sub;
+    }
+  }
+  throw new AppError('Authentication required to connect social accounts', 401, 'UNAUTHORIZED');
+}
 
 const GRAPH_API_BASE = 'https://graph.facebook.com/v21.0';
 
@@ -26,11 +43,17 @@ function getFrontendRedirectUrl(query: string): string {
   return `${base}/settings?${query}`;
 }
 
-export async function startYouTubeAuth(_req: Request, res: Response): Promise<void> {
+export async function startYouTubeAuth(
+  req: AuthenticatedRequest,
+  res: Response,
+): Promise<void> {
+  const userId = resolveOAuthUserId(req);
+  const state = signOAuthState(userId);
   const oauth2Client = createYouTubeOAuthClient();
   const authUrl = oauth2Client.generateAuthUrl({
     access_type: 'offline',
     prompt: 'consent',
+    state,
     scope: [
       'https://www.googleapis.com/auth/youtube.upload',
       'https://www.googleapis.com/auth/youtube.readonly',
@@ -44,6 +67,13 @@ export async function handleYouTubeCallback(req: Request, res: Response): Promis
   const errorParam = req.query.error as string | undefined;
   if (errorParam) {
     res.redirect(getFrontendRedirectUrl(`error=${encodeURIComponent(errorParam)}`));
+    return;
+  }
+
+  const stateParam = typeof req.query.state === 'string' ? req.query.state : '';
+  const userId = verifyOAuthState(stateParam);
+  if (!userId || !Types.ObjectId.isValid(userId)) {
+    res.redirect(getFrontendRedirectUrl('error=invalid_oauth_state'));
     return;
   }
 
@@ -79,9 +109,14 @@ export async function handleYouTubeCallback(req: Request, res: Response): Promis
     : new Date(Date.now() + 3600 * 1000);
 
   await SocialAccountModel.findOneAndUpdate(
-    { platform: 'YOUTUBE', platformAccountId: channel.id },
+    {
+      userId: new Types.ObjectId(userId),
+      platform: 'YOUTUBE',
+      platformAccountId: channel.id,
+    },
     {
       $set: {
+        userId: new Types.ObjectId(userId),
         accountName: channelTitle,
         accessTokenEncrypted: encryptedAccess,
         ...(encryptedRefresh ? { refreshTokenEncrypted: encryptedRefresh } : {}),
@@ -95,14 +130,21 @@ export async function handleYouTubeCallback(req: Request, res: Response): Promis
   res.redirect(getFrontendRedirectUrl('connected=youtube'));
 }
 
-export async function startMetaAuth(_req: Request, res: Response): Promise<void> {
+export async function startMetaAuth(
+  req: AuthenticatedRequest,
+  res: Response,
+): Promise<void> {
   if (!env.META_APP_ID || !env.META_APP_SECRET) {
     throw new BadRequestError('META_APP_ID and META_APP_SECRET must be configured');
   }
 
+  const userId = resolveOAuthUserId(req);
+  const state = signOAuthState(userId);
+
   const params = new URLSearchParams({
     client_id: env.META_APP_ID,
     redirect_uri: env.META_REDIRECT_URI,
+    state,
     scope: [
       'pages_show_list',
       'pages_read_engagement',
@@ -138,6 +180,13 @@ export async function handleMetaCallback(req: Request, res: Response): Promise<v
   const errorParam = req.query.error as string | undefined;
   if (errorParam) {
     res.redirect(getFrontendRedirectUrl(`error=${encodeURIComponent(errorParam)}`));
+    return;
+  }
+
+  const stateParam = typeof req.query.state === 'string' ? req.query.state : '';
+  const userId = verifyOAuthState(stateParam);
+  if (!userId || !Types.ObjectId.isValid(userId)) {
+    res.redirect(getFrontendRedirectUrl('error=invalid_oauth_state'));
     return;
   }
 
@@ -200,13 +249,15 @@ export async function handleMetaCallback(req: Request, res: Response): Promise<v
     return;
   }
 
+  const ownerObjectId = new Types.ObjectId(userId);
   for (const page of pages) {
     const encryptedPageToken = encrypt(page.access_token);
 
     await SocialAccountModel.findOneAndUpdate(
-      { platform: 'FACEBOOK', platformAccountId: page.id },
+      { userId: ownerObjectId, platform: 'FACEBOOK', platformAccountId: page.id },
       {
         $set: {
+          userId: ownerObjectId,
           accountName: page.name,
           accessTokenEncrypted: encryptedPageToken,
           tokenExpiresAt: expiresAt,
@@ -219,11 +270,13 @@ export async function handleMetaCallback(req: Request, res: Response): Promise<v
     if (page.instagram_business_account?.id) {
       await SocialAccountModel.findOneAndUpdate(
         {
+          userId: ownerObjectId,
           platform: 'INSTAGRAM',
           platformAccountId: page.instagram_business_account.id,
         },
         {
           $set: {
+            userId: ownerObjectId,
             accountName:
               page.instagram_business_account.username || `${page.name} (IG)`,
             accessTokenEncrypted: encryptedPageToken,
@@ -239,17 +292,31 @@ export async function handleMetaCallback(req: Request, res: Response): Promise<v
   res.redirect(getFrontendRedirectUrl('connected=meta'));
 }
 
-export async function listConnectedAccounts(_req: Request, res: Response): Promise<void> {
-  const accounts = await SocialAccountModel.find({ isConnected: true }).sort({
+export async function listConnectedAccounts(
+  req: AuthenticatedRequest,
+  res: Response,
+): Promise<void> {
+  const userId = requireAuthUserId(req);
+  const accounts = await SocialAccountModel.find({
+    userId: new Types.ObjectId(userId),
+    isConnected: true,
+  }).sort({
     platform: 1,
     createdAt: -1,
   });
   sendSuccess(res, accounts.map(toSocialAccountDTO));
 }
 
-export async function disconnectAccount(req: Request, res: Response): Promise<void> {
+export async function disconnectAccount(
+  req: AuthenticatedRequest,
+  res: Response,
+): Promise<void> {
+  const userId = requireAuthUserId(req);
   const accountId = req.params.id as string;
-  const deleted = await SocialAccountModel.findByIdAndDelete(accountId);
+  const deleted = await SocialAccountModel.findOneAndDelete({
+    _id: new Types.ObjectId(accountId),
+    userId: new Types.ObjectId(userId),
+  });
   if (!deleted) {
     throw new NotFoundError('SocialAccount', accountId);
   }

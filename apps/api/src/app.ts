@@ -6,6 +6,8 @@ import { getCorsOrigins } from './config/env';
 import { getLocalStorageRootDir } from './config/storage';
 import { analyticsRoutes } from './features/analytics/analytics.routes';
 import { audioRoutes } from './features/audio/audio.routes';
+import { authRoutes } from './features/auth/auth.routes';
+import { optionalAuth } from './features/auth/auth.middleware';
 import { batchRoutes } from './features/batches/batch.routes';
 import { jobRoutes } from './features/jobs/job.routes';
 import { projectRoutes } from './features/projects/project.routes';
@@ -48,7 +50,9 @@ export function createApp(): Express {
 
   app.use('/api', createRateLimiter({ windowMs: 60_000, maxRequests: 180 }));
   app.use('/api', optionalApiKeyAuth);
+  app.use('/api', optionalAuth);
 
+  app.use('/api/auth', authRoutes);
   app.use('/api/analytics', analyticsRoutes);
   app.use('/api/audio', audioRoutes);
   app.use('/api/batches', batchRoutes);

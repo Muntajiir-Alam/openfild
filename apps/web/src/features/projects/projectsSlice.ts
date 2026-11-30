@@ -80,6 +80,15 @@ const projectsSlice = createSlice({
     ) {
       state.studioSectionFocus = action.payload;
     },
+    resetProjectsUI(state) {
+      state.activeProjectId = null;
+      state.activeView = 'dashboard';
+      state.searchQuery = '';
+      state.isCommandPaletteOpen = false;
+      state.safeZoneVisible = false;
+      state.scriptDraftPreset = null;
+      state.studioSectionFocus = null;
+    },
   },
 });
 
@@ -93,5 +102,6 @@ export const {
   toggleSafeZoneVisible,
   setScriptDraftPreset,
   setStudioSectionFocus,
+  resetProjectsUI,
 } = projectsSlice.actions;
 export const projectsReducer = projectsSlice.reducer;

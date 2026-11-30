@@ -1,4 +1,4 @@
-import mongoose, { Document, Model, Schema } from 'mongoose';
+import mongoose, { Document, Model, Schema, Types } from 'mongoose';
 import {
   BrandKitCaptionTheme,
   BrandKitDTO,
@@ -7,6 +7,7 @@ import {
 } from '@studio/shared-types';
 
 export interface IBrandKit extends Document {
+  userId?: Types.ObjectId | null;
   name: string;
   logoUrl: string | null;
   logoPosition: LogoPosition;
@@ -33,6 +34,7 @@ const captionThemeSubSchema = new Schema<BrandKitCaptionTheme>(
 
 const brandKitSchema = new Schema<IBrandKit>(
   {
+    userId: { type: Schema.Types.ObjectId, ref: 'User', default: null, index: true },
     name: { type: String, required: true, trim: true, maxlength: 120 },
     logoUrl: { type: String, default: null },
     logoPosition: {

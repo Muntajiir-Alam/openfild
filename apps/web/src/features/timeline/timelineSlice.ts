@@ -1077,6 +1077,8 @@ const timelineSlice = createSlice({
       state.future = rest;
       state.mutationVersion += 1;
     },
+
+    resetTimelineState: () => initialState,
   },
 });
 
@@ -1106,6 +1108,7 @@ export const {
   revertAgentAction,
   undoTimeline,
   redoTimeline,
+  resetTimelineState,
 } = timelineSlice.actions;
 
 export const timelineReducer = timelineSlice.reducer;

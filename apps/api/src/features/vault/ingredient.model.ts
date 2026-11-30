@@ -1,4 +1,4 @@
-import mongoose, { Document, Model, Schema } from 'mongoose';
+import mongoose, { Document, Model, Schema, Types } from 'mongoose';
 import {
   INGREDIENT_CATEGORIES,
   IngredientCategory,
@@ -6,6 +6,7 @@ import {
 } from '@studio/shared-types';
 
 export interface IIngredient extends Document {
+  userId?: Types.ObjectId | null;
   name: string;
   category: IngredientCategory;
   imageUrl: string;
@@ -16,6 +17,7 @@ export interface IIngredient extends Document {
 
 const ingredientSchema = new Schema<IIngredient>(
   {
+    userId: { type: Schema.Types.ObjectId, ref: 'User', default: null, index: true },
     name: { type: String, required: true, trim: true, maxlength: 120 },
     category: {
       type: String,

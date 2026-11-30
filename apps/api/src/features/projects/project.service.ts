@@ -2,12 +2,15 @@ import { JobDTO, ProjectDTO, ProjectDetailDTO } from '@studio/shared-types';
 import { Types } from 'mongoose';
 import { BadRequestError, NotFoundError } from '../../shared/middleware/error-handler';
 import { emitJobProgress, emitProjectUpdated } from '../../shared/realtime/emitter';
+import { buildProjectOwnershipQuery, findOwnedProject } from '../auth/ownership';
 import { JobModel, toJobDTO } from '../jobs/job.model';
 import { attachQueueJobId, createJobRecord } from '../jobs/job.service';
 import { getRenderQueue, getScriptQueue, getThumbnailQueue } from '../pipeline/queues';
 import { PublishLogModel, toPublishLogDTO } from '../publish/publish-log.model';
 import { SceneModel, toSceneDTO } from '../scenes/scene.model';
 import { enqueueSceneAudioJob, enqueueSceneVisualJob } from '../scenes/scene.service';
+import { BrandKitModel } from '../vault/brandKit.model';
+import { CharacterModel } from '../vault/character.model';
 import { ProjectModel, toProjectDTO } from './project.model';
 import {
   CreateProjectBody,
@@ -18,13 +21,44 @@ import {
   UpdateProjectBody,
 } from './project.schema';
 
-export async function listProjects(): Promise<ProjectDTO[]> {
-  const docs = await ProjectModel.find().sort({ createdAt: -1 }).limit(50);
+export async function listProjects(userId?: string): Promise<ProjectDTO[]> {
+  const filter = userId ? { userId: new Types.ObjectId(userId) } : {};
+  const docs = await ProjectModel.find(filter).sort({ createdAt: -1 }).limit(50);
   return docs.map(toProjectDTO);
 }
 
-export async function createProject(input: CreateProjectBody): Promise<ProjectDetailDTO> {
+export async function createProject(
+  input: CreateProjectBody,
+  userId?: string,
+): Promise<ProjectDetailDTO> {
+  const userObjectId = userId ? new Types.ObjectId(userId) : null;
+
+  if (input.brandKitId && userObjectId) {
+    const ownedBrandKit = await BrandKitModel.exists({
+      _id: new Types.ObjectId(input.brandKitId),
+      userId: userObjectId,
+    });
+    if (!ownedBrandKit) {
+      throw new NotFoundError('BrandKit', input.brandKitId);
+    }
+  }
+
+  const requestedCharIds = input.characterIds ?? [];
+  if (requestedCharIds.length > 0 && userObjectId) {
+    const uniqueCharObjectIds = Array.from(new Set(requestedCharIds)).map(
+      (id) => new Types.ObjectId(id),
+    );
+    const ownedCount = await CharacterModel.countDocuments({
+      _id: { $in: uniqueCharObjectIds },
+      userId: userObjectId,
+    });
+    if (ownedCount !== uniqueCharObjectIds.length) {
+      throw new NotFoundError('Character');
+    }
+  }
+
   const projectDoc = await ProjectModel.create({
+    userId: userObjectId,
     title: input.title,
     rawScript: input.rawScript,
     stylePreset: input.stylePreset,
@@ -34,7 +68,7 @@ export async function createProject(input: CreateProjectBody): Promise<ProjectDe
     bgmUrl: input.bgmUrl ?? null,
     bgmVolume: input.bgmVolume ?? 0.2,
     brandKitId: input.brandKitId ? new Types.ObjectId(input.brandKitId) : null,
-    characterIds: (input.characterIds ?? []).map((id) => new Types.ObjectId(id)),
+    characterIds: requestedCharIds.map((id) => new Types.ObjectId(id)),
     status: 'DRAFT',
     finalVideoUrl: null,
   });
@@ -47,11 +81,11 @@ export async function createProject(input: CreateProjectBody): Promise<ProjectDe
   };
 }
 
-export async function triggerScriptAnalysis(projectId: string): Promise<JobDTO> {
-  const projectDoc = await ProjectModel.findById(projectId);
-  if (!projectDoc) {
-    throw new NotFoundError('Project', projectId);
-  }
+export async function triggerScriptAnalysis(
+  projectId: string,
+  userId?: string,
+): Promise<JobDTO> {
+  const projectDoc = await findOwnedProject(projectId, userId);
 
   const previousStatus = projectDoc.status === 'ANALYZING' ? 'DRAFT' : projectDoc.status;
   projectDoc.status = 'ANALYZING';
@@ -98,11 +132,9 @@ export async function triggerScriptAnalysis(projectId: string): Promise<JobDTO> 
 export async function triggerProjectAudioGeneration(
   projectId: string,
   options: GenerateAudioBody = { onlyMissing: false },
+  userId?: string,
 ): Promise<{ queuedCount: number; jobs: JobDTO[] }> {
-  const projectDoc = await ProjectModel.findById(projectId);
-  if (!projectDoc) {
-    throw new NotFoundError('Project', projectId);
-  }
+  const projectDoc = await findOwnedProject(projectId, userId);
 
   const filter: Record<string, unknown> = {
     projectId: new Types.ObjectId(projectId),
@@ -151,11 +183,9 @@ export async function triggerProjectAudioGeneration(
 export async function triggerProjectVisualsGeneration(
   projectId: string,
   options: GenerateVisualsBody = { onlyMissing: false },
+  userId?: string,
 ): Promise<{ queuedCount: number; queuedJobIds: string[]; jobs: JobDTO[] }> {
-  const projectDoc = await ProjectModel.findById(projectId);
-  if (!projectDoc) {
-    throw new NotFoundError('Project', projectId);
-  }
+  const projectDoc = await findOwnedProject(projectId, userId);
 
   const filter: Record<string, unknown> = {
     projectId: new Types.ObjectId(projectId),
@@ -202,11 +232,11 @@ export async function triggerProjectVisualsGeneration(
   };
 }
 
-export async function getProjectDetail(projectId: string): Promise<ProjectDetailDTO> {
-  const projectDoc = await ProjectModel.findById(projectId);
-  if (!projectDoc) {
-    throw new NotFoundError('Project', projectId);
-  }
+export async function getProjectDetail(
+  projectId: string,
+  userId?: string,
+): Promise<ProjectDetailDTO> {
+  const projectDoc = await findOwnedProject(projectId, userId);
 
   const objectId = new Types.ObjectId(projectId);
   const [sceneDocs, jobDocs, publishDocs] = await Promise.all([
@@ -226,9 +256,10 @@ export async function getProjectDetail(projectId: string): Promise<ProjectDetail
 export async function updateProject(
   projectId: string,
   input: UpdateProjectBody,
+  userId?: string,
 ): Promise<ProjectDTO> {
-  const updated = await ProjectModel.findByIdAndUpdate(
-    projectId,
+  const updated = await ProjectModel.findOneAndUpdate(
+    buildProjectOwnershipQuery(projectId, userId),
     { $set: input },
     { new: true, runValidators: true },
   );
@@ -246,8 +277,13 @@ export async function updateProject(
   return dto;
 }
 
-export async function deleteProject(projectId: string): Promise<{ id: string }> {
-  const deleted = await ProjectModel.findByIdAndDelete(projectId);
+export async function deleteProject(
+  projectId: string,
+  userId?: string,
+): Promise<{ id: string }> {
+  const deleted = await ProjectModel.findOneAndDelete(
+    buildProjectOwnershipQuery(projectId, userId),
+  );
   if (!deleted) {
     throw new NotFoundError('Project', projectId);
   }
@@ -262,11 +298,8 @@ export async function deleteProject(projectId: string): Promise<{ id: string }> 
   return { id: projectId };
 }
 
-export async function triggerProjectRender(projectId: string) {
-  const projectDoc = await ProjectModel.findById(projectId);
-  if (!projectDoc) {
-    throw new NotFoundError('Project', projectId);
-  }
+export async function triggerProjectRender(projectId: string, userId?: string) {
+  const projectDoc = await findOwnedProject(projectId, userId);
 
   const scenes = await SceneModel.find({
     projectId: new Types.ObjectId(projectId),
@@ -333,11 +366,9 @@ export async function triggerProjectRender(projectId: string) {
 export async function triggerProjectThumbnailGeneration(
   projectId: string,
   input: GenerateThumbnailBody = {},
+  userId?: string,
 ): Promise<JobDTO> {
-  const projectDoc = await ProjectModel.findById(projectId);
-  if (!projectDoc) {
-    throw new NotFoundError('Project', projectId);
-  }
+  const projectDoc = await findOwnedProject(projectId, userId);
 
   const scenes = await SceneModel.find({
     projectId: new Types.ObjectId(projectId),
@@ -391,6 +422,7 @@ export async function triggerProjectThumbnailGeneration(
 export async function updateProjectAudioSettings(
   projectId: string,
   input: UpdateAudioSettingsBody,
+  userId?: string,
 ): Promise<ProjectDTO> {
   const updates: Record<string, unknown> = {};
   if (input.bgmUrl !== undefined) {
@@ -400,8 +432,8 @@ export async function updateProjectAudioSettings(
     updates.bgmVolume = input.bgmVolume;
   }
 
-  const updated = await ProjectModel.findByIdAndUpdate(
-    projectId,
+  const updated = await ProjectModel.findOneAndUpdate(
+    buildProjectOwnershipQuery(projectId, userId),
     { $set: updates },
     { new: true, runValidators: true },
   );

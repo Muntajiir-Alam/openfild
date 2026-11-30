@@ -1,5 +1,6 @@
 import { Server as HttpServer } from 'http';
 import { createAdapter } from '@socket.io/redis-adapter';
+import { Types } from 'mongoose';
 import { Server as SocketIOServer } from 'socket.io';
 import {
   SOCKET_EVENTS,
@@ -9,6 +10,8 @@ import {
 } from '@studio/shared-types';
 import { getCorsOrigins } from '../../config/env';
 import { createRedisClient } from '../../config/redis';
+import { verifyAuthToken } from '../../features/auth/auth.service';
+import { ProjectModel } from '../../features/projects/project.model';
 
 export type TypedSocketServer = SocketIOServer<
   SocketClientToServerEvents,
@@ -34,11 +37,43 @@ export function initSocketServer(httpServer: HttpServer): TypedSocketServer {
     adapter: createAdapter(pubClient, subClient),
   });
 
+  io.use((socket, next) => {
+    const authToken =
+      typeof socket.handshake.auth?.token === 'string'
+        ? socket.handshake.auth.token.trim()
+        : '';
+    const headerAuth =
+      typeof socket.handshake.headers?.authorization === 'string'
+        ? socket.handshake.headers.authorization.trim()
+        : '';
+    const bearerToken = headerAuth.toLowerCase().startsWith('bearer ')
+      ? headerAuth.slice(7).trim()
+      : '';
+    const token = authToken || bearerToken;
+    const payload = token ? verifyAuthToken(token) : null;
+    socket.data.userId = payload?.sub ?? null;
+    next();
+  });
+
   io.on('connection', (socket) => {
     console.log(`[Socket.io] Client connected: ${socket.id}`);
 
-    socket.on(SOCKET_EVENTS.JOIN_PROJECT, (projectId: string) => {
-      if (!projectId) return;
+    socket.on(SOCKET_EVENTS.JOIN_PROJECT, async (projectId: string) => {
+      if (!projectId || !Types.ObjectId.isValid(projectId)) return;
+      const userId = typeof socket.data.userId === 'string' ? socket.data.userId : null;
+      if (!userId || !Types.ObjectId.isValid(userId)) {
+        return;
+      }
+
+      const ownsProject = await ProjectModel.exists({
+        _id: new Types.ObjectId(projectId),
+        userId: new Types.ObjectId(userId),
+      }).catch(() => null);
+
+      if (!ownsProject) {
+        return;
+      }
+
       const room = getProjectRoom(projectId);
       void socket.join(room);
       console.log(`[Socket.io] Client ${socket.id} joined ${room}`);

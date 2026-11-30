@@ -17,6 +17,7 @@ import {
   emitAutoPilotReadyForPublish,
   emitProjectUpdated,
 } from '../../shared/realtime/emitter';
+import { buildProjectOwnershipQuery, findOwnedProject } from '../auth/ownership';
 import { IProject, ProjectModel, toProjectDTO } from '../projects/project.model';
 import { StartAutoPilotBody } from '../projects/project.schema';
 import {
@@ -506,11 +507,9 @@ async function executeStage4PostRender(projectId: string): Promise<void> {
 export async function startAutoPilot(
   projectId: string,
   input: StartAutoPilotBody,
+  userId?: string,
 ): Promise<ProjectDTO> {
-  const project = await ProjectModel.findById(projectId);
-  if (!project) {
-    throw new NotFoundError('Project', projectId);
-  }
+  const project = await findOwnedProject(projectId, userId);
 
   project.autoPilot = {
     enabled: true,
@@ -538,9 +537,12 @@ export async function startAutoPilot(
   return toProjectDTO(refreshed ?? project);
 }
 
-export async function pauseAutoPilot(projectId: string): Promise<ProjectDTO> {
-  const project = await ProjectModel.findByIdAndUpdate(
-    projectId,
+export async function pauseAutoPilot(
+  projectId: string,
+  userId?: string,
+): Promise<ProjectDTO> {
+  const project = await ProjectModel.findOneAndUpdate(
+    buildProjectOwnershipQuery(projectId, userId),
     {
       $set: {
         'autoPilot.state': 'PAUSED',
@@ -571,9 +573,12 @@ export async function pauseAutoPilot(projectId: string): Promise<ProjectDTO> {
   return dto;
 }
 
-export async function resumeAutoPilot(projectId: string): Promise<ProjectDTO> {
-  const project = await ProjectModel.findByIdAndUpdate(
-    projectId,
+export async function resumeAutoPilot(
+  projectId: string,
+  userId?: string,
+): Promise<ProjectDTO> {
+  const project = await ProjectModel.findOneAndUpdate(
+    buildProjectOwnershipQuery(projectId, userId),
     {
       $set: {
         'autoPilot.enabled': true,

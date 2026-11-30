@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import multer from 'multer';
 import path from 'path';
+import { requireAuth } from '../auth/auth.middleware';
 import { validateRequest } from '../../shared/middleware/validate';
 import { asyncHandler } from '../../shared/utils/http';
 import * as sceneController from './scene.controller';
@@ -38,6 +39,8 @@ const mediaUpload = multer({
 });
 
 const router = Router();
+
+router.use(requireAuth);
 
 router.get(
   '/project/:projectId',

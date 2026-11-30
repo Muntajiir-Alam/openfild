@@ -66,7 +66,7 @@ export function optionalApiKeyAuth(
     return;
   }
 
-  if (req.path.includes('/auth/') && req.path.endsWith('/callback')) {
+  if (req.path.startsWith('/auth/') || (req.path.includes('/auth/') && req.path.endsWith('/callback'))) {
     next();
     return;
   }

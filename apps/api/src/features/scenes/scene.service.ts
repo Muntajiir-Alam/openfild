@@ -15,6 +15,7 @@ import {
   emitSceneTakeReady,
   emitSceneUpdated,
 } from '../../shared/realtime/emitter';
+import { assertProjectOwnership } from '../auth/ownership';
 import { attachQueueJobId, createJobRecord } from '../jobs/job.service';
 import { getAudioQueue, getVisualQueue } from '../pipeline/queues';
 import { ProjectModel } from '../projects/project.model';
@@ -33,18 +34,23 @@ export interface UpdateSceneResult {
   jobs: JobDTO[];
 }
 
-export async function listScenesByProject(projectId: string): Promise<SceneDTO[]> {
+export async function listScenesByProject(
+  projectId: string,
+  userId?: string,
+): Promise<SceneDTO[]> {
+  await assertProjectOwnership(projectId, userId);
   const docs = await SceneModel.find({ projectId: new Types.ObjectId(projectId) }).sort({
     orderIndex: 1,
   });
   return docs.map(toSceneDTO);
 }
 
-export async function getSceneById(sceneId: string): Promise<SceneDTO> {
+export async function getSceneById(sceneId: string, userId?: string): Promise<SceneDTO> {
   const doc = await SceneModel.findById(sceneId);
   if (!doc) {
     throw new NotFoundError('Scene', sceneId);
   }
+  await assertProjectOwnership(doc.projectId, userId);
   return toSceneDTO(doc);
 }
 
@@ -87,11 +93,15 @@ export async function enqueueSceneAudioJob(params: {
   return ttsJob;
 }
 
-export async function regenerateSceneAudio(sceneId: string): Promise<UpdateSceneResult> {
+export async function regenerateSceneAudio(
+  sceneId: string,
+  userId?: string,
+): Promise<UpdateSceneResult> {
   const sceneDoc = await SceneModel.findById(sceneId);
   if (!sceneDoc) {
     throw new NotFoundError('Scene', sceneId);
   }
+  await assertProjectOwnership(sceneDoc.projectId, userId);
 
   const projectId = sceneDoc.projectId.toString();
   const ttsJob = await enqueueSceneAudioJob({
@@ -170,11 +180,13 @@ export async function enqueueSceneVisualJob(params: {
 export async function regenerateSceneVisual(
   sceneId: string,
   input: RegenerateVisualBody = {},
+  userId?: string,
 ): Promise<UpdateSceneResult> {
   const sceneDoc = await SceneModel.findById(sceneId);
   if (!sceneDoc) {
     throw new NotFoundError('Scene', sceneId);
   }
+  await assertProjectOwnership(sceneDoc.projectId, userId);
 
   const projectId = sceneDoc.projectId.toString();
 
@@ -206,11 +218,13 @@ export async function regenerateSceneVisual(
 export async function updateScene(
   sceneId: string,
   input: UpdateSceneBody,
+  userId?: string,
 ): Promise<UpdateSceneResult> {
   const sceneDoc = await SceneModel.findById(sceneId);
   if (!sceneDoc) {
     throw new NotFoundError('Scene', sceneId);
   }
+  await assertProjectOwnership(sceneDoc.projectId, userId);
 
   if (input.narrationText !== undefined) {
     sceneDoc.narrationText = input.narrationText;
@@ -347,6 +361,7 @@ async function syncTimelineClipMedia(params: {
 async function buildReferenceAwarePrompt(
   basePrompt: string,
   attachedIngredients: AttachedIngredient[],
+  userId?: string,
 ): Promise<{ prompt: string; preferredSeed?: number }> {
   if (attachedIngredients.length === 0) {
     return { prompt: basePrompt.trim() };
@@ -358,10 +373,15 @@ async function buildReferenceAwarePrompt(
   const ingIds = attachedIngredients
     .filter((i) => i.refType !== 'CHARACTER' && i.assetId && Types.ObjectId.isValid(i.assetId))
     .map((i) => new Types.ObjectId(i.assetId!));
+  const userFilter = userId ? { userId: new Types.ObjectId(userId) } : {};
 
   const [chars, ings] = await Promise.all([
-    charIds.length ? CharacterModel.find({ _id: { $in: charIds } }) : Promise.resolve([]),
-    ingIds.length ? IngredientModel.find({ _id: { $in: ingIds } }) : Promise.resolve([]),
+    charIds.length
+      ? CharacterModel.find({ _id: { $in: charIds }, ...userFilter })
+      : Promise.resolve([]),
+    ingIds.length
+      ? IngredientModel.find({ _id: { $in: ingIds }, ...userFilter })
+      : Promise.resolve([]),
   ]);
 
   const charMap = new Map(chars.map((c) => [c._id.toString(), c]));
@@ -390,11 +410,13 @@ async function buildReferenceAwarePrompt(
 export async function generateSceneTakes(
   sceneId: string,
   input: GenerateTakesBody,
+  userId?: string,
 ): Promise<UpdateSceneResult> {
   const sceneDoc = await SceneModel.findById(sceneId);
   if (!sceneDoc) {
     throw new NotFoundError('Scene', sceneId);
   }
+  await assertProjectOwnership(sceneDoc.projectId, userId);
 
   const projectId = sceneDoc.projectId.toString();
   const basePrompt = input.prompt?.trim() || sceneDoc.visualPrompt;
@@ -405,7 +427,7 @@ export async function generateSceneTakes(
   await sceneDoc.save();
 
   const { prompt: enrichedPrompt, preferredSeed } =
-    await buildReferenceAwarePrompt(basePrompt, ingredients);
+    await buildReferenceAwarePrompt(basePrompt, ingredients, userId);
 
   const count = input.count ?? 2;
   const seedBase =
@@ -437,11 +459,13 @@ export async function generateSceneTakes(
 export async function selectSceneTake(
   sceneId: string,
   input: SelectTakeBody,
+  userId?: string,
 ): Promise<SceneDTO> {
   const sceneDoc = await SceneModel.findById(sceneId);
   if (!sceneDoc) {
     throw new NotFoundError('Scene', sceneId);
   }
+  await assertProjectOwnership(sceneDoc.projectId, userId);
 
   const take = sceneDoc.takes.find((t) => t.id === input.takeId);
   if (!take) {
@@ -479,6 +503,7 @@ export async function selectSceneTake(
 export async function attachMediaToScene(
   sceneId: string,
   file: Express.Multer.File | undefined,
+  userId?: string,
 ): Promise<SceneDTO> {
   if (!file) {
     throw new BadRequestError('No media file uploaded');
@@ -502,6 +527,7 @@ export async function attachMediaToScene(
   if (!sceneDoc) {
     throw new NotFoundError('Scene', sceneId);
   }
+  await assertProjectOwnership(sceneDoc.projectId, userId);
 
   const projectId = sceneDoc.projectId.toString();
   const storageKey = `projects/${projectId}/visuals/custom_${sceneDoc.orderIndex}_${Date.now()}.${safeExt}`;

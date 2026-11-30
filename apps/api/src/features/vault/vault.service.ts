@@ -1,4 +1,5 @@
 import { BrandKitDTO, CharacterDTO, IngredientDTO } from '@studio/shared-types';
+import { Types } from 'mongoose';
 import { getStorageService } from '../../config/storage';
 import { BadRequestError, NotFoundError } from '../../shared/middleware/error-handler';
 import { PollinationsProvider } from '../pipeline/visual.service';
@@ -17,13 +18,24 @@ const pollinationsClient = new PollinationsProvider();
 
 // ─── Characters ───────────────────────────────────────────────────────────────
 
-export async function listCharacters(): Promise<CharacterDTO[]> {
-  const docs = await CharacterModel.find().sort({ createdAt: -1 });
+function buildOwnedQuery(id: string, userId?: string): Record<string, unknown> {
+  return userId
+    ? { _id: new Types.ObjectId(id), userId: new Types.ObjectId(userId) }
+    : { _id: new Types.ObjectId(id) };
+}
+
+export async function listCharacters(userId?: string): Promise<CharacterDTO[]> {
+  const filter = userId ? { userId: new Types.ObjectId(userId) } : {};
+  const docs = await CharacterModel.find(filter).sort({ createdAt: -1 });
   return docs.map(toCharacterDTO);
 }
 
-export async function createCharacter(input: CreateCharacterBody): Promise<CharacterDTO> {
+export async function createCharacter(
+  input: CreateCharacterBody,
+  userId?: string,
+): Promise<CharacterDTO> {
   const doc = await CharacterModel.create({
+    userId: userId ? new Types.ObjectId(userId) : null,
     name: input.name,
     role: input.role ?? null,
     visualDescription: input.visualDescription,
@@ -37,9 +49,10 @@ export async function createCharacter(input: CreateCharacterBody): Promise<Chara
 export async function updateCharacter(
   id: string,
   input: UpdateCharacterBody,
+  userId?: string,
 ): Promise<CharacterDTO> {
-  const updated = await CharacterModel.findByIdAndUpdate(
-    id,
+  const updated = await CharacterModel.findOneAndUpdate(
+    buildOwnedQuery(id, userId),
     { $set: input },
     { new: true, runValidators: true },
   );
@@ -49,16 +62,22 @@ export async function updateCharacter(
   return toCharacterDTO(updated);
 }
 
-export async function deleteCharacter(id: string): Promise<{ id: string }> {
-  const deleted = await CharacterModel.findByIdAndDelete(id);
+export async function deleteCharacter(
+  id: string,
+  userId?: string,
+): Promise<{ id: string }> {
+  const deleted = await CharacterModel.findOneAndDelete(buildOwnedQuery(id, userId));
   if (!deleted) {
     throw new NotFoundError('Character', id);
   }
   return { id };
 }
 
-export async function generateCharacterPreview(id: string): Promise<CharacterDTO> {
-  const doc = await CharacterModel.findById(id);
+export async function generateCharacterPreview(
+  id: string,
+  userId?: string,
+): Promise<CharacterDTO> {
+  const doc = await CharacterModel.findOne(buildOwnedQuery(id, userId));
   if (!doc) {
     throw new NotFoundError('Character', id);
   }
@@ -82,13 +101,18 @@ export async function generateCharacterPreview(id: string): Promise<CharacterDTO
 
 // ─── Brand Kits ───────────────────────────────────────────────────────────────
 
-export async function listBrandKits(): Promise<BrandKitDTO[]> {
-  const docs = await BrandKitModel.find().sort({ createdAt: -1 });
+export async function listBrandKits(userId?: string): Promise<BrandKitDTO[]> {
+  const filter = userId ? { userId: new Types.ObjectId(userId) } : {};
+  const docs = await BrandKitModel.find(filter).sort({ createdAt: -1 });
   return docs.map(toBrandKitDTO);
 }
 
-export async function createBrandKit(input: CreateBrandKitBody): Promise<BrandKitDTO> {
+export async function createBrandKit(
+  input: CreateBrandKitBody,
+  userId?: string,
+): Promise<BrandKitDTO> {
   const doc = await BrandKitModel.create({
+    userId: userId ? new Types.ObjectId(userId) : null,
     name: input.name,
     logoUrl: null,
     logoPosition: input.logoPosition ?? 'top-right',
@@ -110,8 +134,9 @@ export async function createBrandKit(input: CreateBrandKitBody): Promise<BrandKi
 export async function updateBrandKit(
   id: string,
   input: UpdateBrandKitBody,
+  userId?: string,
 ): Promise<BrandKitDTO> {
-  const doc = await BrandKitModel.findById(id);
+  const doc = await BrandKitModel.findOne(buildOwnedQuery(id, userId));
   if (!doc) {
     throw new NotFoundError('BrandKit', id);
   }
@@ -136,8 +161,11 @@ export async function updateBrandKit(
   return toBrandKitDTO(doc);
 }
 
-export async function deleteBrandKit(id: string): Promise<{ id: string }> {
-  const deleted = await BrandKitModel.findByIdAndDelete(id);
+export async function deleteBrandKit(
+  id: string,
+  userId?: string,
+): Promise<{ id: string }> {
+  const deleted = await BrandKitModel.findOneAndDelete(buildOwnedQuery(id, userId));
   if (!deleted) {
     throw new NotFoundError('BrandKit', id);
   }
@@ -147,6 +175,7 @@ export async function deleteBrandKit(id: string): Promise<{ id: string }> {
 export async function uploadBrandKitLogo(
   id: string,
   file: Express.Multer.File | undefined,
+  userId?: string,
 ): Promise<BrandKitDTO> {
   if (!file) {
     throw new BadRequestError('No logo file uploaded');
@@ -155,7 +184,7 @@ export async function uploadBrandKitLogo(
     throw new BadRequestError('Logo must be a PNG or WebP image');
   }
 
-  const doc = await BrandKitModel.findById(id);
+  const doc = await BrandKitModel.findOne(buildOwnedQuery(id, userId));
   if (!doc) {
     throw new NotFoundError('BrandKit', id);
   }
@@ -172,14 +201,16 @@ export async function uploadBrandKitLogo(
 
 // ─── Ingredients ──────────────────────────────────────────────────────────────
 
-export async function listIngredients(): Promise<IngredientDTO[]> {
-  const docs = await IngredientModel.find().sort({ createdAt: -1 });
+export async function listIngredients(userId?: string): Promise<IngredientDTO[]> {
+  const filter = userId ? { userId: new Types.ObjectId(userId) } : {};
+  const docs = await IngredientModel.find(filter).sort({ createdAt: -1 });
   return docs.map(toIngredientDTO);
 }
 
 export async function createIngredient(
   input: CreateIngredientBody,
   file?: Express.Multer.File,
+  userId?: string,
 ): Promise<IngredientDTO> {
   let imageUrl = input.imageUrl?.trim() || '';
 
@@ -199,6 +230,7 @@ export async function createIngredient(
   }
 
   const doc = await IngredientModel.create({
+    userId: userId ? new Types.ObjectId(userId) : null,
     name: input.name,
     category: input.category ?? 'prop',
     imageUrl,
@@ -208,8 +240,11 @@ export async function createIngredient(
   return toIngredientDTO(doc);
 }
 
-export async function deleteIngredient(id: string): Promise<{ id: string }> {
-  const deleted = await IngredientModel.findByIdAndDelete(id);
+export async function deleteIngredient(
+  id: string,
+  userId?: string,
+): Promise<{ id: string }> {
+  const deleted = await IngredientModel.findOneAndDelete(buildOwnedQuery(id, userId));
   if (!deleted) {
     throw new NotFoundError('Ingredient', id);
   }

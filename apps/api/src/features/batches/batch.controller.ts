@@ -1,29 +1,35 @@
-import { Request, Response } from 'express';
+import { Response } from 'express';
 import { sendSuccess } from '../../shared/utils/http';
+import { AuthenticatedRequest, requireAuthUserId } from '../auth/auth.middleware';
 import { CreateBatchBody } from './batch.schema';
 import * as batchService from './batch.service';
 
-export async function listBatches(_req: Request, res: Response): Promise<void> {
-  const batches = await batchService.listBatches();
+export async function listBatches(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const userId = requireAuthUserId(req);
+  const batches = await batchService.listBatches(userId);
   sendSuccess(res, batches);
 }
 
-export async function getBatch(req: Request, res: Response): Promise<void> {
-  const batch = await batchService.getBatchById(req.params.id as string);
+export async function getBatch(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const userId = requireAuthUserId(req);
+  const batch = await batchService.getBatchById(req.params.id as string, userId);
   sendSuccess(res, batch);
 }
 
-export async function createBatch(req: Request, res: Response): Promise<void> {
-  const batch = await batchService.createBatch(req.body as CreateBatchBody);
+export async function createBatch(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const userId = requireAuthUserId(req);
+  const batch = await batchService.createBatch(req.body as CreateBatchBody, userId);
   sendSuccess(res, batch, 201);
 }
 
-export async function pauseBatch(req: Request, res: Response): Promise<void> {
-  const batch = await batchService.pauseBatch(req.params.id as string);
+export async function pauseBatch(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const userId = requireAuthUserId(req);
+  const batch = await batchService.pauseBatch(req.params.id as string, userId);
   sendSuccess(res, batch);
 }
 
-export async function resumeBatch(req: Request, res: Response): Promise<void> {
-  const batch = await batchService.resumeBatch(req.params.id as string);
+export async function resumeBatch(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const userId = requireAuthUserId(req);
+  const batch = await batchService.resumeBatch(req.params.id as string, userId);
   sendSuccess(res, batch);
 }

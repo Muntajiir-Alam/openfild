@@ -66,11 +66,13 @@ export function createPublishWorker(): Worker<PublishVideoJobData> {
           });
         }
 
+        const ownerUserId = project.userId ? project.userId.toString() : undefined;
         let result: PlatformUploadResult;
 
         switch (log.platform) {
           case 'YOUTUBE':
             result = await uploadToYouTube({
+              userId: ownerUserId,
               finalVideoUrl: project.finalVideoUrl,
               thumbnailUrl: project.thumbnailUrl,
               aspectRatio: project.aspectRatio,
@@ -83,6 +85,7 @@ export function createPublishWorker(): Worker<PublishVideoJobData> {
             break;
           case 'INSTAGRAM':
             result = await publishToInstagram({
+              userId: ownerUserId,
               finalVideoUrl: project.finalVideoUrl,
               captionTitle: log.captionTitle,
               description: log.description,
@@ -91,6 +94,7 @@ export function createPublishWorker(): Worker<PublishVideoJobData> {
             break;
           case 'FACEBOOK':
             result = await publishToFacebook({
+              userId: ownerUserId,
               finalVideoUrl: project.finalVideoUrl,
               captionTitle: log.captionTitle,
               description: log.description,

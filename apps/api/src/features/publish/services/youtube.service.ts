@@ -1,6 +1,7 @@
 import fs from 'fs';
 import fsPromises from 'fs/promises';
 import { google } from 'googleapis';
+import { Types } from 'mongoose';
 import { AspectRatio, YoutubePrivacyStatus } from '@studio/shared-types';
 import { env } from '../../../config/env';
 import { resolveLocalFilePathFromUrl } from '../../../config/storage';
@@ -8,6 +9,7 @@ import { decrypt, encrypt } from '../../../shared/tokenCrypto';
 import { SocialAccountModel } from '../socialAccount.model';
 
 export interface YouTubeUploadParams {
+  userId?: string;
   finalVideoUrl: string;
   thumbnailUrl?: string | null;
   aspectRatio: AspectRatio;
@@ -29,8 +31,9 @@ export interface VideoStatMetrics {
   comments: number;
 }
 
-async function getAuthenticatedYouTubeClient() {
+async function getAuthenticatedYouTubeClient(userId?: string) {
   const account = await SocialAccountModel.findOne({
+    ...(userId ? { userId: new Types.ObjectId(userId) } : {}),
     platform: 'YOUTUBE',
     isConnected: true,
   }).sort({ updatedAt: -1 });
@@ -85,12 +88,13 @@ async function getAuthenticatedYouTubeClient() {
 
 export async function fetchYouTubeVideoStatsBatch(
   videoIds: string[],
+  userId?: string,
 ): Promise<Map<string, VideoStatMetrics>> {
   const result = new Map<string, VideoStatMetrics>();
   const uniqueIds = Array.from(new Set(videoIds.filter(Boolean)));
   if (uniqueIds.length === 0) return result;
 
-  const youtube = await getAuthenticatedYouTubeClient();
+  const youtube = await getAuthenticatedYouTubeClient(userId);
   if (!youtube) return result;
 
   for (let i = 0; i < uniqueIds.length; i += 50) {
@@ -120,7 +124,7 @@ export async function uploadToYouTube(
     throw new Error('YOUTUBE_CLIENT_ID and YOUTUBE_CLIENT_SECRET are not configured');
   }
 
-  const youtube = await getAuthenticatedYouTubeClient();
+  const youtube = await getAuthenticatedYouTubeClient(params.userId);
   if (!youtube) {
     throw new Error('No connected YouTube account found. Please connect YouTube first.');
   }

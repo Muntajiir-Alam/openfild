@@ -20,6 +20,7 @@ export interface IBatchScheduleConfig {
 }
 
 export interface IBatch extends Document {
+  userId?: Types.ObjectId | null;
   name: string;
   projectIds: Types.ObjectId[];
   brandKitId: Types.ObjectId | null;
@@ -50,6 +51,7 @@ const batchScheduleSubSchema = new Schema<IBatchScheduleConfig>(
 
 const batchSchema = new Schema<IBatch>(
   {
+    userId: { type: Schema.Types.ObjectId, ref: 'User', default: null, index: true },
     name: { type: String, required: true, trim: true, maxlength: 150 },
     projectIds: {
       type: [{ type: Schema.Types.ObjectId, ref: 'Project' }],

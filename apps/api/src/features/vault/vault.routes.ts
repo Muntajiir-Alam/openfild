@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import multer from 'multer';
+import { requireAuth } from '../auth/auth.middleware';
 import { validateRequest } from '../../shared/middleware/validate';
 import { asyncHandler } from '../../shared/utils/http';
 import * as vaultController from './vault.controller';
@@ -42,6 +43,8 @@ const ingredientUpload = multer({
 });
 
 const router = Router();
+
+router.use(requireAuth);
 
 // Characters
 router.get('/characters', asyncHandler(vaultController.listCharacters));

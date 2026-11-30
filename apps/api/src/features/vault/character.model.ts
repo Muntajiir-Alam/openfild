@@ -1,7 +1,8 @@
-import mongoose, { Document, Model, Schema } from 'mongoose';
+import mongoose, { Document, Model, Schema, Types } from 'mongoose';
 import { CharacterDTO } from '@studio/shared-types';
 
 export interface ICharacter extends Document {
+  userId?: Types.ObjectId | null;
   name: string;
   role: string | null;
   visualDescription: string;
@@ -13,6 +14,7 @@ export interface ICharacter extends Document {
 
 const characterSchema = new Schema<ICharacter>(
   {
+    userId: { type: Schema.Types.ObjectId, ref: 'User', default: null, index: true },
     name: { type: String, required: true, trim: true, maxlength: 120 },
     role: { type: String, trim: true, maxlength: 120, default: null },
     visualDescription: { type: String, required: true, trim: true, maxlength: 1500 },

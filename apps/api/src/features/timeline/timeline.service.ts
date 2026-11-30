@@ -13,6 +13,7 @@ import {
 import { Types } from 'mongoose';
 import { NotFoundError } from '../../shared/middleware/error-handler';
 import { emitProjectUpdated } from '../../shared/realtime/emitter';
+import { findOwnedProject } from '../auth/ownership';
 import { generateValidatedJsonWithLlm } from '../pipeline/llm.service';
 import { ProjectModel, toProjectDTO } from '../projects/project.model';
 import { SceneModel } from '../scenes/scene.model';
@@ -25,11 +26,9 @@ import {
 export async function saveProjectTimeline(
   projectId: string,
   timeline: TimelineState,
+  userId?: string,
 ): Promise<ProjectDTO> {
-  const project = await ProjectModel.findById(projectId);
-  if (!project) {
-    throw new NotFoundError('Project', projectId);
-  }
+  const project = await findOwnedProject(projectId, userId);
 
   project.timeline = timeline;
   project.bgmUrl = timeline.bgmTrack.url;
@@ -160,13 +159,11 @@ export async function runAgentTimelineEdit(params: {
   instruction: string;
   macroId?: AgentMacroId;
   currentTimeline: TimelineState;
+  userId?: string;
 }): Promise<AgentEditResponse> {
-  const { projectId, instruction, macroId, currentTimeline } = params;
+  const { projectId, instruction, macroId, currentTimeline, userId } = params;
 
-  const project = await ProjectModel.findById(projectId);
-  if (!project) {
-    throw new NotFoundError('Project', projectId);
-  }
+  await findOwnedProject(projectId, userId);
 
   // Zero-cost deterministic path for preset macros (0ms latency, 0 LLM tokens)
   const deterministicPlan = macroId

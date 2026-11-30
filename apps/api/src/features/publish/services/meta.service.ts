@@ -1,4 +1,5 @@
 import fs from 'fs/promises';
+import { Types } from 'mongoose';
 import { env } from '../../../config/env';
 import { resolveLocalFilePathFromUrl } from '../../../config/storage';
 import { decrypt } from '../../../shared/tokenCrypto';
@@ -10,6 +11,7 @@ const IG_POLL_INTERVAL_MS = 5000;
 const IG_MAX_POLL_ATTEMPTS = 30;
 
 export interface MetaUploadParams {
+  userId?: string;
   finalVideoUrl: string;
   captionTitle: string;
   description: string;
@@ -80,6 +82,7 @@ export async function publishToInstagram(
   params: MetaUploadParams,
 ): Promise<PlatformUploadResult> {
   const account = await SocialAccountModel.findOne({
+    ...(params.userId ? { userId: new Types.ObjectId(params.userId) } : {}),
     platform: 'INSTAGRAM',
     isConnected: true,
   }).sort({ updatedAt: -1 });
@@ -186,6 +189,7 @@ export async function publishToFacebook(
   params: MetaUploadParams,
 ): Promise<PlatformUploadResult> {
   const account = await SocialAccountModel.findOne({
+    ...(params.userId ? { userId: new Types.ObjectId(params.userId) } : {}),
     platform: 'FACEBOOK',
     isConnected: true,
   }).sort({ updatedAt: -1 });

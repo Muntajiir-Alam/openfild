@@ -1,9 +1,12 @@
 import { Router } from 'express';
+import { requireAuth } from '../auth/auth.middleware';
 import { validateRequest } from '../../shared/middleware/validate';
 import { asyncHandler } from '../../shared/utils/http';
 import * as jobController from './job.controller';
 
 const router = Router();
+
+router.use(requireAuth);
 
 router.get(
   '/project/:projectId',
