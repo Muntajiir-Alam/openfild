@@ -50,3 +50,15 @@ export async function retryPublishLog(
   );
   sendSuccess(res, log, 202);
 }
+
+export async function deletePublishLog(
+  req: AuthenticatedRequest,
+  res: Response,
+): Promise<void> {
+  const userId = requireAuthUserId(req);
+  const result = await publishService.deletePublishLog(
+    req.params.logId as string,
+    userId,
+  );
+  sendSuccess(res, result);
+}

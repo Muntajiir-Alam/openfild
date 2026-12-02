@@ -5,6 +5,7 @@ import fs from 'fs';
 import helmet from 'helmet';
 import { getCorsOrigins } from './config/env';
 import { getLocalStorageRootDir } from './config/storage';
+import { templateRoutes } from './features/projects/templates.routes';
 import { analyticsRoutes } from './features/analytics/analytics.routes';
 import { audioRoutes } from './features/audio/audio.routes';
 import { authRoutes } from './features/auth/auth.routes';
@@ -60,6 +61,7 @@ export function createApp(): Express {
   app.use('/api/audio', audioRoutes);
   app.use('/api/batches', batchRoutes);
   app.use('/api/projects', projectRoutes);
+  app.use('/api/templates', templateRoutes);
   app.use('/api/scenes', sceneRoutes);
   app.use('/api/jobs', jobRoutes);
   app.use('/api/publish', publishRoutes);

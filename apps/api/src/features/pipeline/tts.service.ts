@@ -10,6 +10,7 @@ import { env } from '../../config/env';
 const execFileAsync = promisify(execFile);
 
 export const CURATED_VOICES: VoicePreset[] = [
+  // ── Hindi ───────────────────────────────────────────────────────────────────
   {
     id: 'hi-IN-MadhurNeural',
     name: 'Madhur (Hindi Male)',
@@ -17,6 +18,8 @@ export const CURATED_VOICES: VoicePreset[] = [
     gender: 'Male',
     provider: 'edge-tts',
     styleNote: 'Warm, clear Hindi & Hinglish narration',
+    sampleText: 'नमस्ते, मैं माधुर हूँ। आपका स्वागत है।',
+    tags: ['hindi', 'male', 'warm'],
   },
   {
     id: 'hi-IN-SwaraNeural',
@@ -25,7 +28,10 @@ export const CURATED_VOICES: VoicePreset[] = [
     gender: 'Female',
     provider: 'edge-tts',
     styleNote: 'Expressive Hindi & Hinglish storytelling',
+    sampleText: 'नमस्ते, मैं स्वरा हूँ। आज की कहानी शुरू करते हैं।',
+    tags: ['hindi', 'female', 'expressive'],
   },
+  // ── English (US) ────────────────────────────────────────────────────────────
   {
     id: 'en-US-ChristopherNeural',
     name: 'Christopher (English Male)',
@@ -33,6 +39,8 @@ export const CURATED_VOICES: VoicePreset[] = [
     gender: 'Male',
     provider: 'edge-tts',
     styleNote: 'Authoritative documentary & explainer tone',
+    sampleText: "Welcome. I'm Christopher, your guide for today's story.",
+    tags: ['english', 'male', 'documentary'],
   },
   {
     id: 'en-US-AriaNeural',
@@ -41,7 +49,30 @@ export const CURATED_VOICES: VoicePreset[] = [
     gender: 'Female',
     provider: 'edge-tts',
     styleNote: 'Natural, crisp viral Shorts & Reels voice',
+    sampleText: "Hey! I'm Aria. Let's dive right in.",
+    tags: ['english', 'female', 'viral'],
   },
+  {
+    id: 'en-US-GuyNeural',
+    name: 'Guy (English Male · News)',
+    language: 'en-US',
+    gender: 'Male',
+    provider: 'edge-tts',
+    styleNote: 'Confident broadcast news delivery',
+    sampleText: "Good evening. I'm Guy with tonight's top stories.",
+    tags: ['english', 'male', 'news'],
+  },
+  {
+    id: 'en-US-JennyNeural',
+    name: 'Jenny (English Female · Friendly)',
+    language: 'en-US',
+    gender: 'Female',
+    provider: 'edge-tts',
+    styleNote: 'Warm & conversational social media narrator',
+    sampleText: "Hi there! I'm Jenny and I love sharing stories.",
+    tags: ['english', 'female', 'friendly'],
+  },
+  // ── English (India) ──────────────────────────────────────────────────────────
   {
     id: 'en-IN-PrabhatNeural',
     name: 'Prabhat (Indian English Male)',
@@ -49,6 +80,8 @@ export const CURATED_VOICES: VoicePreset[] = [
     gender: 'Male',
     provider: 'edge-tts',
     styleNote: 'Clear Indian English tech & finance delivery',
+    sampleText: "Hello, I'm Prabhat. Let's explore this topic together.",
+    tags: ['english', 'indian', 'male'],
   },
   {
     id: 'en-IN-NeerjaNeural',
@@ -57,7 +90,10 @@ export const CURATED_VOICES: VoicePreset[] = [
     gender: 'Female',
     provider: 'edge-tts',
     styleNote: 'Friendly Indian English narration',
+    sampleText: "Hello! I'm Neerja. Welcome to today's video.",
+    tags: ['english', 'indian', 'female'],
   },
+  // ── English (UK) ─────────────────────────────────────────────────────────────
   {
     id: 'en-GB-RyanNeural',
     name: 'Ryan (British English Male)',
@@ -65,6 +101,122 @@ export const CURATED_VOICES: VoicePreset[] = [
     gender: 'Male',
     provider: 'edge-tts',
     styleNote: 'Cinematic British documentary voice',
+    sampleText: "Greetings. I'm Ryan. Let us begin our journey.",
+    tags: ['english', 'british', 'male', 'cinematic'],
+  },
+  {
+    id: 'en-GB-SoniaNeural',
+    name: 'Sonia (British English Female)',
+    language: 'en-GB',
+    gender: 'Female',
+    provider: 'edge-tts',
+    styleNote: 'Refined BBC-style narration',
+    sampleText: "Hello, I'm Sonia. Welcome to today's documentary.",
+    tags: ['english', 'british', 'female'],
+  },
+  {
+    id: 'en-AU-NatashaNeural',
+    name: 'Natasha (Australian English Female)',
+    language: 'en-AU',
+    gender: 'Female',
+    provider: 'edge-tts',
+    styleNote: 'Upbeat Australian accent for lifestyle content',
+    sampleText: "G'day! I'm Natasha. Let's get started!",
+    tags: ['english', 'australian', 'female'],
+  },
+  {
+    id: 'en-AU-WilliamNeural',
+    name: 'William (Australian English Male)',
+    language: 'en-AU',
+    gender: 'Male',
+    provider: 'edge-tts',
+    styleNote: 'Relaxed Australian tone for vlogs & travel',
+    sampleText: "Hey mate, I'm William. Let's dive into this.",
+    tags: ['english', 'australian', 'male'],
+  },
+  // ── Urdu ─────────────────────────────────────────────────────────────────────
+  {
+    id: 'ur-PK-AsadNeural',
+    name: 'Asad (Urdu Male)',
+    language: 'ur-PK',
+    gender: 'Male',
+    provider: 'edge-tts',
+    styleNote: 'Smooth Urdu narration for Islamic & Pak content',
+    sampleText: 'السلام علیکم۔ میں اسد ہوں۔ خوش آمدید۔',
+    tags: ['urdu', 'male'],
+  },
+  {
+    id: 'ur-PK-UzmaNeural',
+    name: 'Uzma (Urdu Female)',
+    language: 'ur-PK',
+    gender: 'Female',
+    provider: 'edge-tts',
+    styleNote: 'Warm Urdu storytelling voice',
+    sampleText: 'السلام علیکم۔ میں عظمیٰ ہوں۔ آج کی کہانی شروع کرتے ہیں۔',
+    tags: ['urdu', 'female'],
+  },
+  // ── Bengali ───────────────────────────────────────────────────────────────────
+  {
+    id: 'bn-IN-BashkarNeural',
+    name: 'Bashkar (Bengali Male)',
+    language: 'bn-IN',
+    gender: 'Male',
+    provider: 'edge-tts',
+    styleNote: 'Clear Bengali narration for educational content',
+    sampleText: 'নমস্কার, আমি বাশকর। আজকের বিষয়ে আলোচনা শুরু করি।',
+    tags: ['bengali', 'male'],
+  },
+  {
+    id: 'bn-IN-TanishaaNeural',
+    name: 'Tanishaa (Bengali Female)',
+    language: 'bn-IN',
+    gender: 'Female',
+    provider: 'edge-tts',
+    styleNote: 'Expressive Bengali storytelling',
+    sampleText: 'নমস্কার, আমি তানিশা। স্বাগতম।',
+    tags: ['bengali', 'female'],
+  },
+  // ── Tamil ─────────────────────────────────────────────────────────────────────
+  {
+    id: 'ta-IN-ValluvarNeural',
+    name: 'Valluvar (Tamil Male)',
+    language: 'ta-IN',
+    gender: 'Male',
+    provider: 'edge-tts',
+    styleNote: 'Classical Tamil narration for documentary & news',
+    sampleText: 'வணக்கம், நான் வள்ளுவர். இன்றைய கதை தொடங்குவோம்.',
+    tags: ['tamil', 'male'],
+  },
+  {
+    id: 'ta-IN-PallaviNeural',
+    name: 'Pallavi (Tamil Female)',
+    language: 'ta-IN',
+    gender: 'Female',
+    provider: 'edge-tts',
+    styleNote: 'Melodic Tamil voice for lifestyle & cooking',
+    sampleText: 'வணக்கம், நான் பல்லவி. உங்களை வரவேற்கிறேன்.',
+    tags: ['tamil', 'female'],
+  },
+  // ── Telugu ────────────────────────────────────────────────────────────────────
+  {
+    id: 'te-IN-MohanNeural',
+    name: 'Mohan (Telugu Male)',
+    language: 'te-IN',
+    gender: 'Male',
+    provider: 'edge-tts',
+    styleNote: 'Deep Telugu voice for news & explainers',
+    sampleText: 'నమస్కారం, నేను మోహన్. ఈరోజు కథ ప్రారంభిద్దాం.',
+    tags: ['telugu', 'male'],
+  },
+  {
+    id: 'te-IN-ShrutiNeural',
+    name: 'Shruti (Telugu Female)',
+    language: 'te-IN',
+    gender: 'Female',
+    provider: 'edge-tts',
+    styleNote: 'Warm Telugu narration for education',
+    sampleText: 'నమస్కారం, నేను శ్రుతి. స్వాగతం.',
+    tags: ['telugu', 'female'],
   },
 ];
 
@@ -80,9 +232,22 @@ const GEMINI_VOICE_MAP: Record<string, string> = {
   'hi-IN-SwaraNeural': 'Aoede',
   'en-US-ChristopherNeural': 'Fenrir',
   'en-US-AriaNeural': 'Kore',
+  'en-US-GuyNeural': 'Fenrir',
+  'en-US-JennyNeural': 'Leda',
   'en-IN-PrabhatNeural': 'Puck',
   'en-IN-NeerjaNeural': 'Leda',
   'en-GB-RyanNeural': 'Charon',
+  'en-GB-SoniaNeural': 'Aoede',
+  'en-AU-NatashaNeural': 'Kore',
+  'en-AU-WilliamNeural': 'Puck',
+  'ur-PK-AsadNeural': 'Orus',
+  'ur-PK-UzmaNeural': 'Aoede',
+  'bn-IN-BashkarNeural': 'Puck',
+  'bn-IN-TanishaaNeural': 'Leda',
+  'ta-IN-ValluvarNeural': 'Orus',
+  'ta-IN-PallaviNeural': 'Kore',
+  'te-IN-MohanNeural': 'Charon',
+  'te-IN-ShrutiNeural': 'Aoede',
 };
 
 const OPENAI_VOICE_MAP: Record<string, string> = {
@@ -90,9 +255,22 @@ const OPENAI_VOICE_MAP: Record<string, string> = {
   'hi-IN-SwaraNeural': 'nova',
   'en-US-ChristopherNeural': 'ash',
   'en-US-AriaNeural': 'nova',
+  'en-US-GuyNeural': 'ash',
+  'en-US-JennyNeural': 'shimmer',
   'en-IN-PrabhatNeural': 'echo',
   'en-IN-NeerjaNeural': 'shimmer',
   'en-GB-RyanNeural': 'onyx',
+  'en-GB-SoniaNeural': 'nova',
+  'en-AU-NatashaNeural': 'nova',
+  'en-AU-WilliamNeural': 'echo',
+  'ur-PK-AsadNeural': 'onyx',
+  'ur-PK-UzmaNeural': 'nova',
+  'bn-IN-BashkarNeural': 'echo',
+  'bn-IN-TanishaaNeural': 'shimmer',
+  'ta-IN-ValluvarNeural': 'onyx',
+  'ta-IN-PallaviNeural': 'nova',
+  'te-IN-MohanNeural': 'ash',
+  'te-IN-ShrutiNeural': 'shimmer',
 };
 
 function isUsableApiKey(key: string | undefined): key is string {
@@ -202,7 +380,7 @@ export interface TTSProvider {
   synthesize(input: SynthesizeSpeechInput): Promise<SynthesizeSpeechResult>;
 }
 
-async function probeAudioDurationMs(filePath: string): Promise<number> {
+export async function probeAudioDurationMs(filePath: string): Promise<number> {
   const { stdout } = await execFileAsync(
     'ffprobe',
     [

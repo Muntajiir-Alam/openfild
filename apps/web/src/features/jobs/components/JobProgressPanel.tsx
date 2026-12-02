@@ -1,9 +1,18 @@
-import { Activity } from 'lucide-react';
-import { useAppSelector } from '@/app/store';
+import { Activity, RefreshCw, Trash2 } from 'lucide-react';
+import { useAppDispatch, useAppSelector } from '@/app/store';
+import {
+  useDeleteJobMutation,
+  useRetryJobMutation,
+} from '@/features/jobs/jobsApi';
+import { removeJobFromFeed } from '@/features/jobs/jobsSlice';
+import { pushToast } from '@/shared/ui/toastSlice';
 
 export function JobProgressPanel() {
+  const dispatch = useAppDispatch();
   const liveProgressByJobId = useAppSelector((state) => state.jobs.liveProgressByJobId);
   const eventLog = useAppSelector((state) => state.jobs.eventLog);
+  const [retryJob, { isLoading: isRetrying }] = useRetryJobMutation();
+  const [deleteJob] = useDeleteJobMutation();
 
   const jobs = Object.values(liveProgressByJobId).sort((a, b) =>
     b.timestamp.localeCompare(a.timestamp),
@@ -44,22 +53,59 @@ export function JobProgressPanel() {
                 key={job.jobId}
                 className="rounded-xl border border-[#E6EBE8] bg-[#F5F7F6] p-3.5"
               >
-                <div className="flex items-center justify-between text-xs">
+                <div className="flex items-center justify-between gap-2 text-xs">
                   <span className="font-semibold text-[#111827]">
                     {job.jobType}
                     {job.sceneId ? ` · Scene ${job.sceneId.slice(-4)}` : ''}
                   </span>
-                  <span
-                    className={`font-mono text-[11px] font-semibold ${
-                      job.status === 'FAILED'
-                        ? 'text-[#EF4444]'
-                        : job.status === 'COMPLETED'
-                          ? 'text-[#15803D]'
-                          : 'text-[#6B7280]'
-                    }`}
-                  >
-                    {job.status} ({job.progress}%)
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className={`font-mono text-[11px] font-semibold ${
+                        job.status === 'FAILED'
+                          ? 'text-[#EF4444]'
+                          : job.status === 'COMPLETED'
+                            ? 'text-[#15803D]'
+                            : 'text-[#6B7280]'
+                      }`}
+                    >
+                      {job.status} ({job.progress}%)
+                    </span>
+
+                    {job.status === 'FAILED' && (
+                      <button
+                        type="button"
+                        disabled={isRetrying}
+                        onClick={async () => {
+                          await retryJob(job.jobId).unwrap();
+                          dispatch(
+                            pushToast({
+                              title: `Retrying ${job.jobType} job`,
+                              variant: 'info',
+                            }),
+                          );
+                        }}
+                        title="Retry failed job"
+                        className="inline-flex items-center gap-1 rounded-full bg-[#EF4444] px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-red-600 disabled:opacity-50"
+                      >
+                        <RefreshCw className="h-2.5 w-2.5" />
+                        Retry
+                      </button>
+                    )}
+
+                    {(job.status === 'FAILED' || job.status === 'COMPLETED') && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await deleteJob(job.jobId).catch(() => undefined);
+                          dispatch(removeJobFromFeed(job.jobId));
+                        }}
+                        title="Remove job record"
+                        className="rounded-full p-1 text-gray-400 hover:bg-red-50 hover:text-[#EF4444]"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-white">
                   <div

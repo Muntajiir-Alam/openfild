@@ -6,25 +6,41 @@ import {
   SceneDTO,
   SceneTake,
 } from '@studio/shared-types';
+import fs from 'fs/promises';
+import os from 'os';
 import path from 'path';
 import { Types } from 'mongoose';
 import { getStorageService } from '../../config/storage';
 import { BadRequestError, NotFoundError } from '../../shared/middleware/error-handler';
 import {
   emitJobProgress,
+  emitProjectUpdated,
   emitSceneTakeReady,
   emitSceneUpdated,
 } from '../../shared/realtime/emitter';
-import { assertProjectOwnership } from '../auth/ownership';
+import { assertProjectOwnership, findOwnedProject } from '../auth/ownership';
 import { attachQueueJobId, createJobRecord } from '../jobs/job.service';
 import { getAudioQueue, getVisualQueue } from '../pipeline/queues';
+import {
+  buildProportionalWordTimestamps,
+  probeAudioDurationMs,
+} from '../pipeline/tts.service';
+import {
+  downloadAndNormalizeCrawledVideo,
+  generateLocalMotionVideoClip,
+  searchFreeStockVideos,
+} from '../pipeline/videoCrawler.service';
 import { ProjectModel } from '../projects/project.model';
 import { CharacterModel } from '../vault/character.model';
 import { IngredientModel } from '../vault/ingredient.model';
 import { SceneModel, toSceneDTO } from './scene.model';
 import {
+  AssignMediaBody,
+  CrawlVideoBody,
+  CreateSceneBody,
   GenerateTakesBody,
   RegenerateVisualBody,
+  ReorderScenesBody,
   SelectTakeBody,
   UpdateSceneBody,
 } from './scene.schema';
@@ -243,6 +259,21 @@ export async function updateScene(
   }
   if (input.characterSheetIds !== undefined) {
     sceneDoc.characterSheetIds = input.characterSheetIds;
+  }
+  if (input.voiceIdOverride !== undefined) {
+    sceneDoc.voiceIdOverride = input.voiceIdOverride?.trim() || null;
+  }
+  if (input.attachedIngredients !== undefined) {
+    sceneDoc.attachedIngredients = input.attachedIngredients;
+  }
+  if (input.mediaUrl !== undefined) {
+    sceneDoc.mediaUrl = input.mediaUrl;
+    if (input.mediaType !== undefined) {
+      sceneDoc.mediaType = input.mediaType;
+    }
+    if (input.mediaUrl && sceneDoc.status === 'PENDING') {
+      sceneDoc.status = 'MEDIA_READY';
+    }
   }
 
   const jobs: JobDTO[] = [];
@@ -571,6 +602,539 @@ export async function attachMediaToScene(
     projectId,
     sceneId: dto.id,
     take: takeDto,
+    timestamp: new Date().toISOString(),
+  });
+  emitSceneUpdated({
+    projectId,
+    sceneId: dto.id,
+    status: dto.status,
+  });
+
+  return dto;
+}
+
+export async function createScene(
+  projectId: string,
+  input: CreateSceneBody,
+  userId?: string,
+): Promise<SceneDTO> {
+  const project = await findOwnedProject(projectId, userId);
+  const existing = await SceneModel.find({
+    projectId: project._id,
+  }).sort({ orderIndex: 1 });
+
+  const targetOrderIndex =
+    input.insertAtIndex !== undefined
+      ? Math.max(1, Math.min(existing.length + 1, input.insertAtIndex))
+      : existing.length + 1;
+
+  if (targetOrderIndex <= existing.length) {
+    await SceneModel.updateMany(
+      { projectId: project._id, orderIndex: { $gte: targetOrderIndex } },
+      { $inc: { orderIndex: 1 } },
+    );
+  }
+
+  const created = await SceneModel.create({
+    projectId: project._id,
+    orderIndex: targetOrderIndex,
+    narrationText: input.narrationText,
+    visualPrompt: input.visualPrompt,
+    cameraMotion: input.cameraMotion ?? 'zoom_in',
+    mood: input.mood ?? null,
+    estimatedDurationSec: input.estimatedDurationSec ?? 4,
+    voiceIdOverride: input.voiceIdOverride ?? null,
+    status: 'PENDING',
+  });
+
+  if (project.status === 'DRAFT' || project.status === 'DONE') {
+    project.status = 'REVIEW';
+  }
+  if (project.timeline) {
+    const fps = project.timeline.fps || 30;
+    const durationInFrames = Math.max(30, Math.round((created.estimatedDurationSec ?? 4) * fps));
+    const endFrame = project.timeline.totalDurationInFrames || 0;
+    const sceneIdStr = created._id.toString();
+    project.timeline.visualTrack.push({
+      id: `v_${sceneIdStr}`,
+      sceneId: sceneIdStr,
+      orderIndex: created.orderIndex,
+      startFrame: endFrame,
+      durationInFrames,
+      mediaUrl: null,
+      mediaType: 'image',
+      cameraMotion: created.cameraMotion,
+      transition: 'crossfade',
+      visualPrompt: created.visualPrompt,
+    });
+    project.timeline.audioTrack.push({
+      id: `a_${sceneIdStr}`,
+      sceneId: sceneIdStr,
+      startFrame: endFrame,
+      durationInFrames,
+      audioUrl: null,
+      volume: 1,
+      narrationText: created.narrationText,
+    });
+    project.timeline.captionTrack.segments.push({
+      id: `c_${sceneIdStr}`,
+      sceneId: sceneIdStr,
+      startFrame: endFrame,
+      durationInFrames,
+      wordTimestamps: [],
+      text: created.narrationText,
+    });
+    project.timeline.totalDurationInFrames = endFrame + durationInFrames;
+    project.markModified('timeline');
+  }
+  await project.save();
+
+  emitProjectUpdated({
+    projectId,
+    status: project.status,
+    finalVideoUrl: project.finalVideoUrl,
+  });
+
+  return toSceneDTO(created);
+}
+
+export async function duplicateScene(
+  sceneId: string,
+  userId?: string,
+): Promise<SceneDTO> {
+  const source = await SceneModel.findById(sceneId);
+  if (!source) {
+    throw new NotFoundError('Scene', sceneId);
+  }
+  const projectId = source.projectId.toString();
+  const project = await findOwnedProject(projectId, userId);
+
+  const nextOrder = source.orderIndex + 1;
+  await SceneModel.updateMany(
+    { projectId: source.projectId, orderIndex: { $gte: nextOrder } },
+    { $inc: { orderIndex: 1 } },
+  );
+
+  const copy = await SceneModel.create({
+    projectId: source.projectId,
+    orderIndex: nextOrder,
+    narrationText: source.narrationText,
+    visualPrompt: source.visualPrompt,
+    cameraMotion: source.cameraMotion,
+    mood: source.mood,
+    estimatedDurationSec: source.estimatedDurationSec,
+    characterSheetIds: source.characterSheetIds,
+    voiceIdOverride: source.voiceIdOverride ?? null,
+    audioUrl: source.audioUrl,
+    wordTimestamps: source.wordTimestamps,
+    durationMs: source.durationMs,
+    mediaUrl: source.mediaUrl,
+    mediaProvider: source.mediaProvider,
+    mediaType: source.mediaType ?? 'image',
+    seed: source.seed,
+    takes: source.takes ?? [],
+    attachedIngredients: source.attachedIngredients ?? [],
+    status: source.status,
+  });
+
+  if (project.timeline) {
+    project.timeline = null;
+    await project.save();
+  }
+
+  emitProjectUpdated({
+    projectId,
+    status: project.status,
+    finalVideoUrl: project.finalVideoUrl,
+  });
+
+  return toSceneDTO(copy);
+}
+
+export async function deleteScene(
+  sceneId: string,
+  userId?: string,
+): Promise<{ id: string }> {
+  const sceneDoc = await SceneModel.findById(sceneId);
+  if (!sceneDoc) {
+    throw new NotFoundError('Scene', sceneId);
+  }
+  const projectId = sceneDoc.projectId.toString();
+  const project = await findOwnedProject(projectId, userId);
+
+  await SceneModel.findByIdAndDelete(sceneId);
+
+  const remaining = await SceneModel.find({ projectId: sceneDoc.projectId }).sort({
+    orderIndex: 1,
+  });
+  if (remaining.length > 0) {
+    await SceneModel.bulkWrite(
+      remaining.map((doc, idx) => ({
+        updateOne: {
+          filter: { _id: doc._id },
+          update: { $set: { orderIndex: idx + 1 } },
+        },
+      })),
+    );
+  }
+
+  if (project.timeline) {
+    const filteredVisuals = project.timeline.visualTrack.filter(
+      (v) => v.sceneId !== sceneId,
+    );
+    let cursor = 0;
+    const rebuiltVisuals = filteredVisuals.map((v, idx) => {
+      const clip = { ...v, orderIndex: idx + 1, startFrame: cursor };
+      cursor += v.durationInFrames;
+      return clip;
+    });
+    const frameByScene = new Map(rebuiltVisuals.map((v) => [v.sceneId, v.startFrame]));
+    project.timeline.visualTrack = rebuiltVisuals;
+    project.timeline.audioTrack = project.timeline.audioTrack
+      .filter((a) => a.sceneId !== sceneId)
+      .map((a) => ({ ...a, startFrame: frameByScene.get(a.sceneId) ?? a.startFrame }));
+    project.timeline.captionTrack.segments = project.timeline.captionTrack.segments
+      .filter((c) => c.sceneId !== sceneId)
+      .map((c) => ({ ...c, startFrame: frameByScene.get(c.sceneId) ?? c.startFrame }));
+    project.timeline.sfxTrack = project.timeline.sfxTrack.filter(
+      (s) => s.sceneId !== sceneId,
+    );
+    project.timeline.widgetTrack = (project.timeline.widgetTrack ?? []).filter(
+      (w) => w.sceneId !== sceneId,
+    );
+    project.timeline.totalDurationInFrames = cursor;
+    project.markModified('timeline');
+    await project.save();
+  }
+
+  emitProjectUpdated({
+    projectId,
+    status: project.status,
+    finalVideoUrl: project.finalVideoUrl,
+  });
+
+  return { id: sceneId };
+}
+
+export async function reorderProjectScenes(
+  projectId: string,
+  input: ReorderScenesBody,
+  userId?: string,
+): Promise<SceneDTO[]> {
+  const project = await findOwnedProject(projectId, userId);
+  const existing = await SceneModel.find({ projectId: project._id }).sort({
+    orderIndex: 1,
+  });
+  const byId = new Map(existing.map((s) => [s._id.toString(), s]));
+
+  const orderedIds: string[] = [];
+  for (const id of input.orderedSceneIds) {
+    if (byId.has(id) && !orderedIds.includes(id)) {
+      orderedIds.push(id);
+    }
+  }
+  for (const s of existing) {
+    const sid = s._id.toString();
+    if (!orderedIds.includes(sid)) {
+      orderedIds.push(sid);
+    }
+  }
+
+  await SceneModel.bulkWrite(
+    orderedIds.map((sid, idx) => ({
+      updateOne: {
+        filter: { _id: new Types.ObjectId(sid), projectId: project._id },
+        update: { $set: { orderIndex: idx + 1 } },
+      },
+    })),
+  );
+
+  if (project.timeline) {
+    const clipByScene = new Map(
+      project.timeline.visualTrack.map((v) => [v.sceneId, v]),
+    );
+    let cursor = 0;
+    const reorderedVisuals = orderedIds
+      .map((sid, idx) => {
+        const clip = clipByScene.get(sid);
+        if (!clip) return null;
+        const updated = { ...clip, orderIndex: idx + 1, startFrame: cursor };
+        cursor += clip.durationInFrames;
+        return updated;
+      })
+      .filter((item): item is NonNullable<typeof item> => Boolean(item));
+    const startMap = new Map(reorderedVisuals.map((v) => [v.sceneId, v.startFrame]));
+    project.timeline.visualTrack = reorderedVisuals;
+    project.timeline.audioTrack = project.timeline.audioTrack.map((a) => ({
+      ...a,
+      startFrame: startMap.get(a.sceneId) ?? a.startFrame,
+    }));
+    project.timeline.captionTrack.segments = project.timeline.captionTrack.segments.map(
+      (c) => ({
+        ...c,
+        startFrame: startMap.get(c.sceneId) ?? c.startFrame,
+      }),
+    );
+    project.timeline.totalDurationInFrames = cursor;
+    project.markModified('timeline');
+    await project.save();
+  }
+
+  const updatedDocs = await SceneModel.find({ projectId: project._id }).sort({
+    orderIndex: 1,
+  });
+  emitProjectUpdated({
+    projectId,
+    status: project.status,
+    finalVideoUrl: project.finalVideoUrl,
+  });
+  return updatedDocs.map(toSceneDTO);
+}
+
+export async function deleteSceneTake(
+  sceneId: string,
+  takeId: string,
+  userId?: string,
+): Promise<SceneDTO> {
+  const sceneDoc = await SceneModel.findById(sceneId);
+  if (!sceneDoc) {
+    throw new NotFoundError('Scene', sceneId);
+  }
+  await assertProjectOwnership(sceneDoc.projectId, userId);
+
+  const removed = sceneDoc.takes.find((t) => t.id === takeId);
+  if (!removed) {
+    throw new NotFoundError('SceneTake', takeId);
+  }
+
+  sceneDoc.takes = sceneDoc.takes.filter((t) => t.id !== takeId);
+  if (sceneDoc.mediaUrl === removed.url) {
+    const fallback = sceneDoc.takes[0];
+    sceneDoc.mediaUrl = fallback ? fallback.url : null;
+    sceneDoc.mediaType = fallback ? fallback.mediaType : 'image';
+    if (!fallback && sceneDoc.status === 'MEDIA_READY') {
+      sceneDoc.status = sceneDoc.audioUrl ? 'AUDIO_READY' : 'PENDING';
+    }
+  }
+  await sceneDoc.save();
+
+  const dto = toSceneDTO(sceneDoc);
+  emitSceneUpdated({
+    projectId: sceneDoc.projectId.toString(),
+    sceneId: dto.id,
+    status: dto.status,
+  });
+  return dto;
+}
+
+export async function assignMediaToScene(
+  sceneId: string,
+  input: AssignMediaBody,
+  userId?: string,
+): Promise<SceneDTO> {
+  const sceneDoc = await SceneModel.findById(sceneId);
+  if (!sceneDoc) {
+    throw new NotFoundError('Scene', sceneId);
+  }
+  await assertProjectOwnership(sceneDoc.projectId, userId);
+
+  const mediaType: MediaType =
+    input.mediaType ?? (/\.(mp4|webm|mov)(\?|$)/i.test(input.mediaUrl) ? 'video' : 'image');
+
+  const newTake = {
+    id: `take_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    url: input.mediaUrl,
+    mediaType,
+    prompt: input.label ? `${input.label} — ${sceneDoc.visualPrompt}` : sceneDoc.visualPrompt,
+    seed: sceneDoc.seed ?? 0,
+    createdAt: new Date(),
+  };
+
+  sceneDoc.takes.unshift(newTake);
+  sceneDoc.mediaUrl = input.mediaUrl;
+  sceneDoc.mediaType = mediaType;
+  sceneDoc.mediaProvider = 'vault_asset';
+  sceneDoc.status = 'MEDIA_READY';
+  await sceneDoc.save();
+
+  const projectId = sceneDoc.projectId.toString();
+  await syncTimelineClipMedia({
+    projectId,
+    sceneId,
+    mediaUrl: input.mediaUrl,
+    mediaType,
+  });
+
+  const dto = toSceneDTO(sceneDoc);
+  emitSceneUpdated({
+    projectId,
+    sceneId: dto.id,
+    status: dto.status,
+  });
+  return dto;
+}
+
+export async function attachAudioToScene(
+  sceneId: string,
+  file: Express.Multer.File | undefined,
+  userId?: string,
+): Promise<SceneDTO> {
+  if (!file) {
+    throw new BadRequestError('No audio file uploaded');
+  }
+
+  const extLower = path.extname(file.originalname || '').toLowerCase();
+  const mime = (file.mimetype || '').toLowerCase();
+  const safeExt =
+    extLower === '.wav' || mime.includes('wav')
+      ? 'wav'
+      : extLower === '.m4a' || mime.includes('mp4')
+        ? 'm4a'
+        : extLower === '.ogg' || mime.includes('ogg')
+          ? 'ogg'
+          : 'mp3';
+
+  const sceneDoc = await SceneModel.findById(sceneId);
+  if (!sceneDoc) {
+    throw new NotFoundError('Scene', sceneId);
+  }
+  await assertProjectOwnership(sceneDoc.projectId, userId);
+
+  let durationMs = Math.max(2000, Math.round((sceneDoc.estimatedDurationSec ?? 4) * 1000));
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'openfild-custom-audio-'));
+  try {
+    const tempAudioPath = path.join(tempDir, `upload.${safeExt}`);
+    await fs.writeFile(tempAudioPath, file.buffer);
+    durationMs = await probeAudioDurationMs(tempAudioPath).catch(() => durationMs);
+  } finally {
+    await fs.rm(tempDir, { recursive: true, force: true });
+  }
+
+  const projectId = sceneDoc.projectId.toString();
+  const storageKey = `projects/${projectId}/audio/custom_${sceneDoc.orderIndex}_${Date.now()}.${safeExt}`;
+  const audioUrl = await getStorageService().saveFile(file.buffer, storageKey);
+  const wordTimestamps = buildProportionalWordTimestamps(
+    sceneDoc.narrationText,
+    durationMs,
+  );
+
+  sceneDoc.audioUrl = audioUrl;
+  sceneDoc.durationMs = durationMs;
+  sceneDoc.wordTimestamps = wordTimestamps;
+  if (sceneDoc.status === 'PENDING') {
+    sceneDoc.status = 'AUDIO_READY';
+  }
+  await sceneDoc.save();
+
+  const dto = toSceneDTO(sceneDoc);
+  emitSceneUpdated({
+    projectId,
+    sceneId: dto.id,
+    status: dto.status,
+  });
+  return dto;
+}
+
+export async function crawlAndAttachVideoToScene(
+  sceneId: string,
+  input: CrawlVideoBody,
+  userId?: string,
+): Promise<SceneDTO> {
+  const sceneDoc = await SceneModel.findById(sceneId);
+  if (!sceneDoc) {
+    throw new NotFoundError('Scene', sceneId);
+  }
+  const projectId = sceneDoc.projectId.toString();
+  const project = await findOwnedProject(projectId, userId);
+
+  let videoResult: { buffer: Buffer; mimeType: string };
+  let providerLabel = 'opuscar_motion';
+
+  if (input.mode === 'motion_mp4') {
+    videoResult = await generateLocalMotionVideoClip({
+      prompt: input.query?.trim() || sceneDoc.visualPrompt,
+      aspectRatio: project.aspectRatio,
+      seed: sceneDoc.seed ?? Date.now() % 1_000_000,
+      stylePreset: project.stylePreset,
+      durationSec: input.durationSec ?? 5,
+    });
+  } else if (input.videoUrl) {
+    videoResult = await downloadAndNormalizeCrawledVideo(
+      input.videoUrl,
+      input.durationSec ?? 8,
+    );
+    providerLabel = 'web_crawler';
+  } else {
+    const query = input.query?.trim() || sceneDoc.visualPrompt;
+    const candidates = await searchFreeStockVideos({
+      query,
+      aspectRatio: project.aspectRatio,
+      limit: 6,
+    });
+
+    let downloaded: { buffer: Buffer; mimeType: string } | null = null;
+    for (const candidate of candidates) {
+      try {
+        downloaded = await downloadAndNormalizeCrawledVideo(
+          candidate.videoUrl,
+          input.durationSec ?? 8,
+        );
+        providerLabel = `crawler_${candidate.source}`;
+        break;
+      } catch {
+        // Try next crawled video candidate
+      }
+    }
+
+    videoResult =
+      downloaded ??
+      (await generateLocalMotionVideoClip({
+        prompt: query,
+        aspectRatio: project.aspectRatio,
+        seed: sceneDoc.seed ?? Date.now() % 1_000_000,
+        stylePreset: project.stylePreset,
+        durationSec: input.durationSec ?? 5,
+      }));
+  }
+
+  const storageKey = `projects/${projectId}/visuals/video_${sceneDoc.orderIndex}_${Date.now()}.mp4`;
+  const mediaUrl = await getStorageService().saveFile(videoResult.buffer, storageKey);
+
+  const newTake = {
+    id: `take_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    url: mediaUrl,
+    mediaType: 'video' as const,
+    prompt: input.query?.trim() || sceneDoc.visualPrompt,
+    seed: sceneDoc.seed ?? 0,
+    createdAt: new Date(),
+  };
+
+  sceneDoc.takes.unshift(newTake);
+  sceneDoc.mediaUrl = mediaUrl;
+  sceneDoc.mediaType = 'video';
+  sceneDoc.mediaProvider = providerLabel;
+  sceneDoc.status = 'MEDIA_READY';
+  await sceneDoc.save();
+
+  await syncTimelineClipMedia({
+    projectId,
+    sceneId,
+    mediaUrl,
+    mediaType: 'video',
+  });
+
+  const dto = toSceneDTO(sceneDoc);
+  emitSceneTakeReady({
+    projectId,
+    sceneId: dto.id,
+    take: {
+      id: newTake.id,
+      url: newTake.url,
+      mediaType: newTake.mediaType,
+      prompt: newTake.prompt,
+      seed: newTake.seed,
+      createdAt: newTake.createdAt.toISOString(),
+    },
     timestamp: new Date().toISOString(),
   });
   emitSceneUpdated({

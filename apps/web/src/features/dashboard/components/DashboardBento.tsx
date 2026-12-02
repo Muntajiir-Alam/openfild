@@ -6,6 +6,7 @@ import {
   Activity,
   CheckCircle2,
   Clapperboard,
+  Copy,
   Cpu,
   ExternalLink,
   Eye,
@@ -28,6 +29,7 @@ import { useMemo, useState } from 'react';
 import { useAppDispatch, useAppSelector } from '@/app/store';
 import {
   useDeleteProjectMutation,
+  useDuplicateProjectMutation,
   useGetProjectsQuery,
   useRenderProjectMutation,
 } from '@/features/projects/projectsApi';
@@ -36,6 +38,8 @@ import {
   setActiveView,
 } from '@/features/projects/projectsSlice';
 import { getSocketClient } from '@/shared/realtime/socketClient';
+import { ConfirmModal } from '@/shared/ui/ConfirmModal';
+import { pushToast } from '@/shared/ui/toastSlice';
 import {
   useGetAnalyticsOverviewQuery,
   useTriggerAnalyticsSyncMutation,
@@ -113,7 +117,12 @@ export function DashboardBento() {
   } = useGetAnalyticsOverviewQuery(range);
   const [triggerSync, { isLoading: isSyncing }] = useTriggerAnalyticsSyncMutation();
   const [deleteProject] = useDeleteProjectMutation();
+  const [duplicateProject] = useDuplicateProjectMutation();
   const [renderProject] = useRenderProjectMutation();
+  const [pendingDeleteProject, setPendingDeleteProject] = useState<{
+    id: string;
+    title: string;
+  } | null>(null);
 
   const kpis = overview?.kpis ?? {
     totalVideosRendered: projects.filter((p) => p.status === 'DONE').length,
@@ -704,9 +713,31 @@ export function DashboardBento() {
 
                               <button
                                 type="button"
+                                onClick={async () => {
+                                  setOpenMenuProjectId(null);
+                                  const copy = await duplicateProject(project.id).unwrap();
+                                  dispatch(
+                                    pushToast({
+                                      title: 'Project duplicated',
+                                      message: copy.project.title,
+                                      variant: 'success',
+                                    }),
+                                  );
+                                }}
+                                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-[#111827] hover:bg-[#F5F7F6]"
+                              >
+                                <Copy className="h-3.5 w-3.5 text-[#15803D]" />
+                                Duplicate
+                              </button>
+
+                              <button
+                                type="button"
                                 onClick={() => {
                                   setOpenMenuProjectId(null);
-                                  void deleteProject(project.id);
+                                  setPendingDeleteProject({
+                                    id: project.id,
+                                    title: project.title,
+                                  });
                                 }}
                                 className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-[#EF4444] hover:bg-red-50"
                               >
@@ -811,6 +842,25 @@ export function DashboardBento() {
           </button>
         </div>
       </div>
+
+      <ConfirmModal
+        open={Boolean(pendingDeleteProject)}
+        title="Delete Project?"
+        description={`Permanently delete "${pendingDeleteProject?.title}" and all its generated scenes, audio, and videos?`}
+        onCancel={() => setPendingDeleteProject(null)}
+        onConfirm={async () => {
+          if (!pendingDeleteProject) return;
+          await deleteProject(pendingDeleteProject.id).unwrap();
+          dispatch(
+            pushToast({
+              title: 'Project deleted',
+              message: pendingDeleteProject.title,
+              variant: 'info',
+            }),
+          );
+          setPendingDeleteProject(null);
+        }}
+      />
     </div>
   );
 }

@@ -1,5 +1,9 @@
 import zlib from 'zlib';
-import { AspectRatio } from '@studio/shared-types';
+import {
+  AspectRatio,
+  OpuscarProceduralMotif,
+  getOpuscarStyle,
+} from '@studio/shared-types';
 import { env } from '../../config/env';
 
 export interface GenerateImageParams {
@@ -7,6 +11,7 @@ export interface GenerateImageParams {
   width: number;
   height: number;
   seed: number;
+  stylePreset?: string;
 }
 
 export type VisualProviderName =
@@ -14,6 +19,7 @@ export type VisualProviderName =
   | 'openai'
   | 'gemini'
   | 'pollinations'
+  | 'opuscar'
   | 'procedural';
 
 export interface GenerateImageResult {
@@ -486,38 +492,164 @@ function makePngChunk(type: string, data: Buffer): Buffer {
   return Buffer.concat([len, typeBuf, data, crcBuf]);
 }
 
-function selectMoodColors(prompt: string, seed: number): {
+function selectMoodColors(
+  prompt: string,
+  seed: number,
+  stylePreset?: string,
+): {
   top: [number, number, number];
   bottom: [number, number, number];
   glow: [number, number, number];
+  motif: OpuscarProceduralMotif;
 } {
+  if (stylePreset && stylePreset.trim()) {
+    const style = getOpuscarStyle(stylePreset);
+    return {
+      top: style.proceduralTheme.topRgb,
+      bottom: style.proceduralTheme.bottomRgb,
+      glow: style.proceduralTheme.glowRgb,
+      motif: style.proceduralTheme.motif,
+    };
+  }
+
   const lower = prompt.toLowerCase();
   if (/cyber|neon|tech|ai|future|matrix|code/.test(lower)) {
-    return { top: [8, 18, 30], bottom: [15, 34, 46], glow: [34, 197, 94] };
+    return {
+      top: [8, 18, 30],
+      bottom: [15, 34, 46],
+      glow: [34, 197, 94],
+      motif: 'terminal',
+    };
   }
   if (/history|ancient|empire|war|battle|kingdom|warm|gold/.test(lower)) {
-    return { top: [26, 17, 11], bottom: [58, 35, 19], glow: [245, 158, 11] };
+    return {
+      top: [26, 17, 11],
+      bottom: [58, 35, 19],
+      glow: [245, 158, 11],
+      motif: 'vignette',
+    };
   }
   if (/money|finance|business|stock|wealth|billion|growth/.test(lower)) {
-    return { top: [9, 24, 16], bottom: [18, 48, 32], glow: [34, 197, 94] };
+    return {
+      top: [9, 24, 16],
+      bottom: [18, 48, 32],
+      glow: [34, 197, 94],
+      motif: 'telemetry',
+    };
   }
   const hueShift = Math.abs(seed) % 3;
   if (hueShift === 0) {
-    return { top: [12, 20, 15], bottom: [25, 44, 34], glow: [34, 197, 94] };
+    return {
+      top: [12, 20, 15],
+      bottom: [25, 44, 34],
+      glow: [34, 197, 94],
+      motif: 'vignette',
+    };
   }
   if (hueShift === 1) {
-    return { top: [14, 18, 30], bottom: [34, 42, 68], glow: [56, 189, 248] };
+    return {
+      top: [14, 18, 30],
+      bottom: [34, 42, 68],
+      glow: [56, 189, 248],
+      motif: 'blueprint',
+    };
   }
-  return { top: [24, 15, 28], bottom: [52, 28, 56], glow: [244, 114, 182] };
+  return {
+    top: [24, 15, 28],
+    bottom: [52, 28, 56],
+    glow: [244, 114, 182],
+    motif: 'risograph',
+  };
+}
+
+function computeMotifOverlay(
+  motif: OpuscarProceduralMotif,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  seed: number,
+): number {
+  const nx = x / width;
+  const ny = y / height;
+
+  switch (motif) {
+    case 'blueprint': {
+      const minorGrid = x % 48 === 0 || y % 48 === 0 ? 0.08 : 0;
+      const majorGrid = x % 192 === 0 || y % 192 === 0 ? 0.16 : 0;
+      const cx = width >> 1;
+      const cy = height >> 1;
+      const cross =
+        (Math.abs(x - cx) < 2 && Math.abs(y - cy) < 90) ||
+        (Math.abs(y - cy) < 2 && Math.abs(x - cx) < 90)
+          ? 0.25
+          : 0;
+      return minorGrid + majorGrid + cross;
+    }
+    case 'terminal': {
+      const scanline = y % 4 === 0 ? 0.09 : 0;
+      const margin = 36;
+      const border =
+        (x === margin || x === width - margin) && y >= margin && y <= height - margin
+          ? 0.28
+          : (y === margin || y === height - margin) && x >= margin && x <= width - margin
+            ? 0.28
+            : 0;
+      return scanline + border;
+    }
+    case 'swiss': {
+      const blockY = 0.16 + ((Math.abs(seed) % 3) * 0.2);
+      const inBand = nx > 0.1 && nx < 0.42 && ny > blockY && ny < blockY + 0.22;
+      const circleDist = Math.hypot((nx - 0.72) * (width / height), ny - 0.54);
+      const inDisc = circleDist < 0.18;
+      return (inBand ? 0.22 : 0) + (inDisc ? 0.18 : 0);
+    }
+    case 'risograph': {
+      const dot = (x % 10 < 3 && y % 10 < 3) ? 0.11 : 0;
+      const frame =
+        x > 28 && x < width - 28 && (y === 28 || y === height - 28) ? 0.18 : 0;
+      return dot + frame;
+    }
+    case 'telemetry': {
+      const dist = Math.hypot((nx - 0.5) * (width / height), ny - 0.5);
+      const ring =
+        Math.abs(dist - 0.18) < 0.004 ||
+        Math.abs(dist - 0.34) < 0.004 ||
+        Math.abs(dist - 0.5) < 0.003
+          ? 0.22
+          : 0;
+      const cross = Math.abs(nx - 0.5) < 0.002 || Math.abs(ny - 0.5) < 0.002 ? 0.1 : 0;
+      return ring + cross;
+    }
+    case 'chalk': {
+      const dashedBorder =
+        ((x === 40 || x === width - 40) && y % 18 < 10) ||
+        ((y === 40 || y === height - 40) && x % 18 < 10)
+          ? 0.2
+          : 0;
+      return dashedBorder;
+    }
+    case 'paper': {
+      const wave1 = 0.68 + 0.04 * Math.sin(nx * 5 + (seed % 7));
+      const wave2 = 0.8 + 0.03 * Math.cos(nx * 4 + (seed % 5));
+      if (ny > wave2) return -0.14;
+      if (ny > wave1) return 0.08;
+      return 0;
+    }
+    case 'vignette':
+    default:
+      return 0;
+  }
 }
 
 /**
- * Zero-dependency atmospheric PNG generator used only as a final safety net
- * if every configured remote AI image API fails (e.g. 402/429/offline).
+ * Zero-dependency Lemo-Opuscar procedural PNG generator.
+ * Synthesizes style-matched geometric motifs, lighting, and grain purely in code
+ * when VISUAL_PROVIDER=opuscar or when all external AI image APIs fail.
  */
 export function generateProceduralBackdropPng(params: GenerateImageParams): Buffer {
-  const { width, height, seed, prompt } = params;
-  const { top, bottom, glow } = selectMoodColors(prompt, seed);
+  const { width, height, seed, prompt, stylePreset } = params;
+  const { top, bottom, glow, motif } = selectMoodColors(prompt, seed, stylePreset);
   const stride = 1 + width * 3;
   const raw = Buffer.allocUnsafe(stride * height);
 
@@ -542,28 +674,34 @@ export function generateProceduralBackdropPng(params: GenerateImageParams): Buff
       const edgeDist = Math.hypot(nx - 0.5, ny - 0.5);
       const vignette = Math.max(0.55, 1 - edgeDist * 0.55);
 
+      const motifBoost = computeMotifOverlay(motif, x, y, width, height, seed);
+
       rng = (Math.imul(rng, 1664525) + 1013904223) >>> 0;
       const grain = ((rng >>> 24) & 7) - 3;
+
+      const baseR = (top[0] + (bottom[0] - top[0]) * t) * (1 - glowFactor) + glow[0] * glowFactor;
+      const baseG = (top[1] + (bottom[1] - top[1]) * t) * (1 - glowFactor) + glow[1] * glowFactor;
+      const baseB = (top[2] + (bottom[2] - top[2]) * t) * (1 - glowFactor) + glow[2] * glowFactor;
 
       const r = Math.min(
         255,
         Math.max(
           0,
-          Math.round(((top[0] + (bottom[0] - top[0]) * t) * (1 - glowFactor) + glow[0] * glowFactor) * vignette + grain),
+          Math.round((baseR + (motifBoost >= 0 ? glow[0] * motifBoost : baseR * motifBoost)) * vignette + grain),
         ),
       );
       const g = Math.min(
         255,
         Math.max(
           0,
-          Math.round(((top[1] + (bottom[1] - top[1]) * t) * (1 - glowFactor) + glow[1] * glowFactor) * vignette + grain),
+          Math.round((baseG + (motifBoost >= 0 ? glow[1] * motifBoost : baseG * motifBoost)) * vignette + grain),
         ),
       );
       const b = Math.min(
         255,
         Math.max(
           0,
-          Math.round(((top[2] + (bottom[2] - top[2]) * t) * (1 - glowFactor) + glow[2] * glowFactor) * vignette + grain),
+          Math.round((baseB + (motifBoost >= 0 ? glow[2] * motifBoost : baseB * motifBoost)) * vignette + grain),
         ),
       );
 
@@ -594,23 +732,43 @@ export function generateProceduralBackdropPng(params: GenerateImageParams): Buff
   ]);
 }
 
+export class OpuscarProceduralProvider implements VisualProvider {
+  public readonly name = 'opuscar' as const;
+
+  public async generateImage(params: GenerateImageParams): Promise<GenerateImageResult> {
+    return {
+      buffer: generateProceduralBackdropPng(params),
+      mimeType: 'image/png',
+      provider: 'opuscar',
+    };
+  }
+}
+
 export class VisualService {
   private readonly providers: VisualProvider[];
 
   constructor(preferredProvider = env.VISUAL_PROVIDER) {
+    if (preferredProvider === 'opuscar') {
+      this.providers = [new OpuscarProceduralProvider()];
+      return;
+    }
+
     const fal = isUsableApiKey(env.FAL_KEY) ? new FalVisualProvider() : null;
     const openai = isUsableApiKey(env.OPENAI_API_KEY) ? new OpenAIVisualProvider() : null;
     const gemini = isUsableApiKey(env.GEMINI_API_KEY) ? new GeminiVisualProvider() : null;
     const pollinations = new PollinationsProvider();
 
-    const byName: Record<Exclude<VisualProviderName, 'procedural'>, VisualProvider | null> = {
+    const byName: Record<
+      Exclude<VisualProviderName, 'procedural' | 'opuscar'>,
+      VisualProvider | null
+    > = {
       fal,
       openai,
       gemini,
       pollinations,
     };
 
-    const order: Array<Exclude<VisualProviderName, 'procedural'>> = [];
+    const order: Array<Exclude<VisualProviderName, 'procedural' | 'opuscar'>> = [];
 
     if (preferredProvider !== 'auto') {
       order.push(preferredProvider);
@@ -647,6 +805,7 @@ export class VisualService {
     prompt: string;
     aspectRatio: AspectRatio;
     seed: number;
+    stylePreset?: string;
   }): Promise<GenerateImageResult> {
     const { width, height } = getDimensionsForAspectRatio(params.aspectRatio);
     const request: GenerateImageParams = {
@@ -654,6 +813,7 @@ export class VisualService {
       width,
       height,
       seed: params.seed,
+      stylePreset: params.stylePreset,
     };
 
     const failures: string[] = [];
@@ -675,7 +835,7 @@ export class VisualService {
     }
 
     console.warn(
-      `[VisualService] All remote visual providers failed (${failures.join(' | ')}). Generating local procedural backdrop fallback.`,
+      `[VisualService] All remote visual providers failed (${failures.join(' | ')}). Generating Lemo-Opuscar procedural backdrop fallback.`,
     );
     return {
       buffer: generateProceduralBackdropPng(request),

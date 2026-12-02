@@ -26,3 +26,15 @@ export async function getJob(req: AuthenticatedRequest, res: Response): Promise<
   const job = await jobService.getJobById(req.params.id as string, userId);
   sendSuccess(res, job);
 }
+
+export async function retryJob(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const userId = requireAuthUserId(req);
+  const job = await jobService.retryJobById(req.params.id as string, userId);
+  sendSuccess(res, job, 202);
+}
+
+export async function deleteJob(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const userId = requireAuthUserId(req);
+  const result = await jobService.deleteJobById(req.params.id as string, userId);
+  sendSuccess(res, result);
+}

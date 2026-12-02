@@ -3,11 +3,18 @@ import {
   CharacterDTO,
   LOGO_POSITIONS,
   LogoPosition,
+  MediaAssetCategory,
+  MediaAssetDTO,
+  OPUSCAR_STYLES,
 } from '@studio/shared-types';
 import {
+  Download,
   Edit3,
+  Film,
+  FolderOpen,
   ImageIcon,
   Loader2,
+  Music,
   Palette,
   Plus,
   Sparkles,
@@ -17,34 +24,43 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { ChangeEvent, FormEvent, useState } from 'react';
+import { ChangeEvent, FormEvent, useMemo, useRef, useState } from 'react';
+import { useAppDispatch } from '@/app/store';
 import { VoiceSelector } from '@/features/audio/components/VoiceSelector';
+import { ConfirmModal } from '@/shared/ui/ConfirmModal';
+import { pushToast } from '@/shared/ui/toastSlice';
 import {
   useCreateBrandKitMutation,
   useCreateCharacterMutation,
   useDeleteBrandKitMutation,
   useDeleteCharacterMutation,
+  useDeleteMediaAssetMutation,
   useGenerateCharacterPreviewMutation,
   useGetBrandKitsQuery,
   useGetCharactersQuery,
+  useGetMediaAssetsQuery,
   useUpdateBrandKitMutation,
   useUpdateCharacterMutation,
+  useUpdateMediaAssetMutation,
   useUploadBrandKitLogoMutation,
+  useUploadMediaAssetsMutation,
 } from './vaultApi';
 
-const STYLE_PRESETS = [
-  { value: 'dark_documentary', label: 'Dark Documentary' },
-  { value: '2d_anime', label: '2D Anime' },
-  { value: 'cinematic_history', label: 'Cinematic History' },
-  { value: 'minimalist_stickman', label: 'Minimalist Stickman' },
-  { value: '3d_pixar', label: '3D Pixar' },
-];
+const STYLE_PRESETS = OPUSCAR_STYLES.map((s) => ({
+  value: s.id,
+  label: `${s.label} (${s.category})`,
+}));
 
 export function VaultPage() {
-  const [activeTab, setActiveTab] = useState<'characters' | 'brand-kits'>('characters');
+  const dispatch = useAppDispatch();
+  const [activeTab, setActiveTab] = useState<'characters' | 'brand-kits' | 'assets'>(
+    'characters',
+  );
+  const assetUploadInputRef = useRef<HTMLInputElement>(null);
 
   const { data: characters = [], isLoading: loadingChars } = useGetCharactersQuery();
   const { data: brandKits = [], isLoading: loadingKits } = useGetBrandKitsQuery();
+  const { data: mediaAssets = [], isLoading: loadingAssets } = useGetMediaAssetsQuery();
 
   const [createCharacter, { isLoading: isCreatingChar }] = useCreateCharacterMutation();
   const [updateCharacter, { isLoading: isUpdatingChar }] = useUpdateCharacterMutation();
@@ -55,6 +71,27 @@ export function VaultPage() {
   const [updateBrandKit, { isLoading: isUpdatingKit }] = useUpdateBrandKitMutation();
   const [deleteBrandKit] = useDeleteBrandKitMutation();
   const [uploadLogo, { isLoading: isUploadingLogo }] = useUploadBrandKitLogoMutation();
+
+  const [uploadMediaAssets, { isLoading: isUploadingAssets }] =
+    useUploadMediaAssetsMutation();
+  const [updateMediaAsset] = useUpdateMediaAssetMutation();
+  const [deleteMediaAsset] = useDeleteMediaAssetMutation();
+
+  const [assetCategoryFilter, setAssetCategoryFilter] = useState<
+    'all' | MediaAssetCategory
+  >('all');
+  const [editingAsset, setEditingAsset] = useState<MediaAssetDTO | null>(null);
+  const [assetNameDraft, setAssetNameDraft] = useState('');
+  const [pendingDelete, setPendingDelete] = useState<{
+    kind: 'character' | 'brand-kit' | 'asset';
+    id: string;
+    label: string;
+  } | null>(null);
+
+  const filteredAssets = useMemo(() => {
+    if (assetCategoryFilter === 'all') return mediaAssets;
+    return mediaAssets.filter((a) => a.category === assetCategoryFilter);
+  }, [mediaAssets, assetCategoryFilter]);
 
   // Character Modal State
   const [charModalOpen, setCharModalOpen] = useState(false);
@@ -220,18 +257,70 @@ export function VaultPage() {
             <Palette className="h-3.5 w-3.5 text-[#22C55E]" />
             Brand Kits ({brandKits.length})
           </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('assets')}
+            className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold transition ${
+              activeTab === 'assets'
+                ? 'bg-[#0F1712] text-white'
+                : 'text-[#6B7280] hover:text-[#111827]'
+            }`}
+          >
+            <FolderOpen className="h-3.5 w-3.5 text-[#22C55E]" />
+            Local Assets ({mediaAssets.length})
+          </button>
         </div>
 
-        <button
-          type="button"
-          onClick={
-            activeTab === 'characters' ? openCreateCharModal : openCreateKitModal
-          }
-          className="inline-flex items-center gap-2 rounded-full bg-[#0F1712] px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-[#1C2A21]"
-        >
-          <Plus className="h-4 w-4 text-[#22C55E]" />
-          {activeTab === 'characters' ? 'New Locked Character' : 'New Brand Kit'}
-        </button>
+        {activeTab === 'assets' ? (
+          <label className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-[#0F1712] px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-[#1C2A21]">
+            {isUploadingAssets ? (
+              <Loader2 className="h-4 w-4 animate-spin text-[#22C55E]" />
+            ) : (
+              <Upload className="h-4 w-4 text-[#22C55E]" />
+            )}
+            {isUploadingAssets ? 'Uploading Files...' : 'Upload Local Media'}
+            <input
+              ref={assetUploadInputRef}
+              type="file"
+              multiple
+              accept="image/png,image/jpeg,image/webp,video/mp4,video/webm,audio/mpeg,audio/wav,audio/mp4,audio/ogg"
+              onChange={async (e) => {
+                const files = Array.from(e.target.files ?? []);
+                e.target.value = '';
+                if (files.length === 0) return;
+                try {
+                  const uploaded = await uploadMediaAssets({ files }).unwrap();
+                  dispatch(
+                    pushToast({
+                      title: `Uploaded ${uploaded.length} asset${uploaded.length > 1 ? 's' : ''}`,
+                      variant: 'success',
+                    }),
+                  );
+                } catch {
+                  dispatch(
+                    pushToast({
+                      title: 'Asset upload failed',
+                      message: 'Verify file size (<=100MB) and supported format.',
+                      variant: 'error',
+                    }),
+                  );
+                }
+              }}
+              className="hidden"
+            />
+          </label>
+        ) : (
+          <button
+            type="button"
+            onClick={
+              activeTab === 'characters' ? openCreateCharModal : openCreateKitModal
+            }
+            className="inline-flex items-center gap-2 rounded-full bg-[#0F1712] px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-[#1C2A21]"
+          >
+            <Plus className="h-4 w-4 text-[#22C55E]" />
+            {activeTab === 'characters' ? 'New Locked Character' : 'New Brand Kit'}
+          </button>
+        )}
       </div>
 
       {/* Characters Tab */}
@@ -321,7 +410,13 @@ export function VaultPage() {
 
                       <button
                         type="button"
-                        onClick={() => void deleteCharacter(char.id)}
+                        onClick={() =>
+                          setPendingDelete({
+                            kind: 'character',
+                            id: char.id,
+                            label: char.name,
+                          })
+                        }
                         aria-label={`Delete ${char.name}`}
                         className="rounded-full border border-[#E6EBE8] bg-[#F5F7F6] p-2 text-[#EF4444] hover:bg-red-50"
                       >
@@ -395,7 +490,13 @@ export function VaultPage() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => void deleteBrandKit(kit.id)}
+                        onClick={() =>
+                          setPendingDelete({
+                            kind: 'brand-kit',
+                            id: kit.id,
+                            label: kit.name,
+                          })
+                        }
                         aria-label={`Delete ${kit.name}`}
                         className="rounded-full p-1.5 text-[#EF4444] hover:bg-red-50"
                       >
@@ -707,6 +808,220 @@ export function VaultPage() {
           </div>
         </div>
       )}
+
+      {/* Local Assets & Media Tab */}
+      {activeTab === 'assets' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E6EBE8] bg-white px-5 py-3 shadow-sm">
+            <div className="flex flex-wrap gap-1.5">
+              {(['all', 'image', 'video', 'audio'] as const).map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setAssetCategoryFilter(cat)}
+                  className={`rounded-full px-3.5 py-1.5 text-xs font-semibold capitalize transition ${
+                    assetCategoryFilter === cat
+                      ? 'bg-[#0F1712] text-white'
+                      : 'bg-[#F5F7F6] text-[#6B7280] hover:text-[#111827]'
+                  }`}
+                >
+                  {cat === 'all' ? `All (${mediaAssets.length})` : `${cat}s`}
+                </button>
+              ))}
+            </div>
+            <p className="text-xs text-[#6B7280]">
+              Upload PNG, JPG, WebP, MP4, WebM, MP3, WAV &amp; M4A to reuse across any project.
+            </p>
+          </div>
+
+          {loadingAssets ? (
+            <div className="flex items-center justify-center py-12 text-xs text-[#6B7280]">
+              <Loader2 className="mr-2 h-4 w-4 animate-spin text-[#22C55E]" />
+              Loading local media assets...
+            </div>
+          ) : filteredAssets.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-[#E6EBE8] bg-white p-12 text-center">
+              <FolderOpen className="mx-auto h-8 w-8 text-[#15803D]" />
+              <p className="mt-2 text-sm font-semibold text-[#111827]">
+                No Local Media Assets Yet
+              </p>
+              <p className="mt-1 text-xs text-[#6B7280]">
+                Upload your own B-roll videos, images, logos, or background music to use directly in scenes.
+              </p>
+              <button
+                type="button"
+                onClick={() => assetUploadInputRef.current?.click()}
+                className="mt-4 inline-flex items-center gap-2 rounded-full bg-[#0F1712] px-5 py-2 text-xs font-semibold text-white hover:bg-[#1C2A21]"
+              >
+                <Upload className="h-3.5 w-3.5 text-[#22C55E]" />
+                Choose Local Files
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
+              {filteredAssets.map((asset) => (
+                <div
+                  key={asset.id}
+                  className="flex flex-col overflow-hidden rounded-2xl border border-[#E6EBE8] bg-white shadow-sm"
+                >
+                  <div className="relative aspect-video bg-[#0D1710]">
+                    {asset.category === 'video' ? (
+                      <video
+                        src={asset.mediaUrl}
+                        controls
+                        muted
+                        playsInline
+                        className="h-full w-full object-cover"
+                      />
+                    ) : asset.category === 'audio' ? (
+                      <div className="flex h-full flex-col items-center justify-center gap-2 px-4">
+                        <Music className="h-8 w-8 text-[#22C55E]" />
+                        <audio controls src={asset.mediaUrl} className="h-9 w-full" />
+                      </div>
+                    ) : (
+                      <img
+                        src={asset.mediaUrl}
+                        alt={asset.name}
+                        className="h-full w-full object-cover"
+                      />
+                    )}
+                    <span className="absolute left-3 top-3 inline-flex items-center gap-1 rounded-full bg-[#0D1710]/85 px-2.5 py-0.5 text-[10px] font-semibold uppercase text-[#22C55E] backdrop-blur-sm">
+                      {asset.category === 'video' ? (
+                        <Film className="h-3 w-3" />
+                      ) : asset.category === 'audio' ? (
+                        <Music className="h-3 w-3" />
+                      ) : (
+                        <ImageIcon className="h-3 w-3" />
+                      )}
+                      {asset.category}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 p-4">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-[#111827]">
+                        {asset.name}
+                      </p>
+                      <p className="text-[11px] text-[#6B7280]">
+                        {Math.max(1, Math.round(asset.fileSizeBytes / 1024))} KB ·{' '}
+                        {new Date(asset.createdAt).toLocaleDateString()}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <a
+                        href={asset.mediaUrl}
+                        download={asset.name}
+                        title="Download"
+                        className="rounded-full border border-[#E6EBE8] bg-[#F5F7F6] p-2 text-[#111827] hover:bg-[#DCEADF]"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingAsset(asset);
+                          setAssetNameDraft(asset.name);
+                        }}
+                        title="Rename asset"
+                        className="rounded-full border border-[#E6EBE8] bg-[#F5F7F6] p-2 text-[#111827] hover:bg-[#DCEADF]"
+                      >
+                        <Edit3 className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPendingDelete({
+                            kind: 'asset',
+                            id: asset.id,
+                            label: asset.name,
+                          })
+                        }
+                        title="Delete asset"
+                        className="rounded-full border border-[#E6EBE8] bg-[#F5F7F6] p-2 text-[#EF4444] hover:bg-red-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Rename Asset Modal */}
+      {editingAsset && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B120D]/80 p-4 backdrop-blur-sm">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!assetNameDraft.trim()) return;
+              await updateMediaAsset({
+                id: editingAsset.id,
+                body: { name: assetNameDraft.trim() },
+              }).unwrap();
+              dispatch(pushToast({ title: 'Asset renamed', variant: 'success' }));
+              setEditingAsset(null);
+            }}
+            className="w-full max-w-sm rounded-2xl border border-[#E6EBE8] bg-white p-5 shadow-2xl"
+          >
+            <h3 className="text-sm font-semibold text-[#111827]">Rename Asset</h3>
+            <input
+              type="text"
+              required
+              value={assetNameDraft}
+              onChange={(e) => setAssetNameDraft(e.target.value)}
+              className="mt-3 w-full rounded-xl border border-[#E6EBE8] bg-[#F5F7F6] px-3 py-2 text-xs text-[#111827] focus:border-[#22C55E] focus:bg-white focus:outline-none"
+            />
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditingAsset(null)}
+                className="rounded-full border border-[#E6EBE8] bg-[#F5F7F6] px-4 py-1.5 text-xs font-semibold text-[#111827]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="rounded-full bg-[#0F1712] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#1C2A21]"
+              >
+                Save Name
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      <ConfirmModal
+        open={Boolean(pendingDelete)}
+        title={`Delete ${
+          pendingDelete?.kind === 'character'
+            ? 'Character'
+            : pendingDelete?.kind === 'brand-kit'
+              ? 'Brand Kit'
+              : 'Local Asset'
+        }?`}
+        description={`Are you sure you want to permanently remove "${pendingDelete?.label}" from your Vault?`}
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={async () => {
+          if (!pendingDelete) return;
+          if (pendingDelete.kind === 'character') {
+            await deleteCharacter(pendingDelete.id).unwrap();
+          } else if (pendingDelete.kind === 'brand-kit') {
+            await deleteBrandKit(pendingDelete.id).unwrap();
+          } else {
+            await deleteMediaAsset(pendingDelete.id).unwrap();
+          }
+          dispatch(
+            pushToast({
+              title: `${pendingDelete.label} deleted`,
+              variant: 'info',
+            }),
+          );
+          setPendingDelete(null);
+        }}
+      />
     </div>
   );
 }

@@ -53,7 +53,7 @@ const envSchema = z.object({
     .enum(['auto', 'edge-tts', 'gemini', 'openai', 'elevenlabs'])
     .default('auto'),
   VISUAL_PROVIDER: z
-    .enum(['auto', 'pollinations', 'fal', 'openai', 'gemini'])
+    .enum(['auto', 'opuscar', 'pollinations', 'fal', 'openai', 'gemini'])
     .default('auto'),
   OPENROUTER_API_KEY: z.string().optional().default(''),
   OPENROUTER_MODEL: z.string().default('openrouter/free'),
@@ -66,6 +66,8 @@ const envSchema = z.object({
   FAL_KEY: z.string().optional().default(''),
   FAL_IMAGE_MODEL: z.string().default('fal-ai/flux/schnell'),
   POLLINATIONS_API_KEY: z.string().optional().default(''),
+  PEXELS_API_KEY: z.string().optional().default(''),
+  PIXABAY_API_KEY: z.string().optional().default(''),
   R2_ACCOUNT_ID: z.string().optional().default(''),
   R2_ACCESS_KEY_ID: z.string().optional().default(''),
   R2_SECRET_ACCESS_KEY: z.string().optional().default(''),

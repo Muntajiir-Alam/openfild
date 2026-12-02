@@ -5,9 +5,14 @@ import {
   Loader2,
   RefreshCw,
   Send,
+  Trash2,
 } from 'lucide-react';
 import { useState } from 'react';
+import { useAppDispatch } from '@/app/store';
+import { ConfirmModal } from '@/shared/ui/ConfirmModal';
+import { pushToast } from '@/shared/ui/toastSlice';
 import {
+  useDeletePublishLogMutation,
   useGetProjectPublishLogsQuery,
   useRetryPublishLogMutation,
 } from '../publishApi';
@@ -27,9 +32,13 @@ const STATUS_BADGE_CLASS: Record<PublishLogDTO['status'], string> = {
 };
 
 export function PublishQueue({ project, initialLogs }: PublishQueueProps) {
+  const dispatch = useAppDispatch();
   const { data: queriedLogs } = useGetProjectPublishLogsQuery(project.id);
   const [retryPublishLog, { isLoading: isRetrying }] = useRetryPublishLogMutation();
+  const [deletePublishLog, { isLoading: isDeletingLog }] =
+    useDeletePublishLogMutation();
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [pendingDeleteLogId, setPendingDeleteLogId] = useState<string | null>(null);
 
   const logs = queriedLogs ?? initialLogs;
   const canPublish = project.status === 'DONE' && Boolean(project.finalVideoUrl);
@@ -142,6 +151,15 @@ export function PublishQueue({ project, initialLogs }: PublishQueueProps) {
                     Retry
                   </button>
                 )}
+
+                <button
+                  type="button"
+                  onClick={() => setPendingDeleteLogId(log.id)}
+                  title="Delete publish log"
+                  className="rounded-full p-1.5 text-gray-400 hover:bg-red-50 hover:text-[#EF4444]"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
               </div>
             </div>
           ))}
@@ -152,6 +170,23 @@ export function PublishQueue({ project, initialLogs }: PublishQueueProps) {
         project={project}
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
+      />
+
+      <ConfirmModal
+        open={Boolean(pendingDeleteLogId)}
+        title="Delete Publish Log?"
+        description="Remove this publish entry from the queue log?"
+        isLoading={isDeletingLog}
+        onCancel={() => setPendingDeleteLogId(null)}
+        onConfirm={async () => {
+          if (!pendingDeleteLogId) return;
+          await deletePublishLog({
+            logId: pendingDeleteLogId,
+            projectId: project.id,
+          }).unwrap();
+          dispatch(pushToast({ title: 'Publish log removed', variant: 'info' }));
+          setPendingDeleteLogId(null);
+        }}
       />
     </div>
   );

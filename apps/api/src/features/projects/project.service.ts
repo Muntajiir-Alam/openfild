@@ -298,6 +298,70 @@ export async function deleteProject(
   return { id: projectId };
 }
 
+export async function duplicateProject(
+  projectId: string,
+  userId?: string,
+): Promise<ProjectDetailDTO> {
+  const source = await findOwnedProject(projectId, userId);
+  const sourceScenes = await SceneModel.find({
+    projectId: source._id,
+  }).sort({ orderIndex: 1 });
+
+  const copyDoc = await ProjectModel.create({
+    userId: source.userId ?? (userId ? new Types.ObjectId(userId) : null),
+    title: `${source.title} (Copy)`.slice(0, 200),
+    rawScript: source.rawScript,
+    stylePreset: source.stylePreset,
+    aspectRatio: source.aspectRatio,
+    voiceId: source.voiceId,
+    voiceSpeed: source.voiceSpeed,
+    bgmUrl: source.bgmUrl,
+    bgmVolume: source.bgmVolume,
+    audioConfig: source.audioConfig,
+    status: sourceScenes.length > 0 ? 'REVIEW' : 'DRAFT',
+    finalVideoUrl: null,
+    characters: source.characters,
+    suggestedMetadata: source.suggestedMetadata,
+    brandKitId: source.brandKitId ?? null,
+    characterIds: source.characterIds ?? [],
+    timeline: null,
+  });
+
+  const clonedScenes =
+    sourceScenes.length > 0
+      ? await SceneModel.insertMany(
+          sourceScenes.map((s) => ({
+            projectId: copyDoc._id,
+            orderIndex: s.orderIndex,
+            narrationText: s.narrationText,
+            visualPrompt: s.visualPrompt,
+            cameraMotion: s.cameraMotion,
+            mood: s.mood,
+            estimatedDurationSec: s.estimatedDurationSec,
+            characterSheetIds: s.characterSheetIds,
+            voiceIdOverride: s.voiceIdOverride ?? null,
+            audioUrl: s.audioUrl,
+            wordTimestamps: s.wordTimestamps,
+            durationMs: s.durationMs,
+            mediaUrl: s.mediaUrl,
+            mediaProvider: s.mediaProvider,
+            mediaType: s.mediaType ?? 'image',
+            seed: s.seed,
+            takes: s.takes ?? [],
+            attachedIngredients: s.attachedIngredients ?? [],
+            status: s.status,
+          })),
+        )
+      : [];
+
+  return {
+    project: toProjectDTO(copyDoc),
+    scenes: clonedScenes.map((doc) => toSceneDTO(doc)),
+    jobs: [],
+    publishLogs: [],
+  };
+}
+
 export async function triggerProjectRender(projectId: string, userId?: string) {
   const projectDoc = await findOwnedProject(projectId, userId);
 

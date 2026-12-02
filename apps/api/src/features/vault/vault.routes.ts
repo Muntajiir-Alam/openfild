@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import multer from 'multer';
+import path from 'path';
 import { requireAuth } from '../auth/auth.middleware';
 import { validateRequest } from '../../shared/middleware/validate';
 import { asyncHandler } from '../../shared/utils/http';
@@ -10,6 +11,8 @@ import {
   createIngredientBodySchema,
   updateBrandKitBodySchema,
   updateCharacterBodySchema,
+  updateIngredientBodySchema,
+  updateMediaAssetBodySchema,
   vaultIdParamsSchema,
 } from './vault.schema';
 
@@ -38,6 +41,52 @@ const ingredientUpload = multer({
       cb(null, true);
     } else {
       cb(new Error('Only PNG, JPG, and WebP images are allowed for ingredients'));
+    }
+  },
+});
+
+const mediaAssetUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: 100 * 1024 * 1024, // 100MB max per uploaded asset
+  },
+  fileFilter: (_req, file, cb) => {
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    const allowedMimes = [
+      'image/png',
+      'image/jpeg',
+      'image/jpg',
+      'image/webp',
+      'video/mp4',
+      'video/webm',
+      'audio/mpeg',
+      'audio/mp3',
+      'audio/wav',
+      'audio/x-wav',
+      'audio/mp4',
+      'audio/m4a',
+      'audio/ogg',
+    ];
+    const allowedExts = [
+      '.png',
+      '.jpg',
+      '.jpeg',
+      '.webp',
+      '.mp4',
+      '.webm',
+      '.mp3',
+      '.wav',
+      '.m4a',
+      '.ogg',
+    ];
+    if (allowedMimes.includes(file.mimetype.toLowerCase()) || allowedExts.includes(ext)) {
+      cb(null, true);
+    } else {
+      cb(
+        new Error(
+          'Supported asset formats: PNG, JPG, WebP, MP4, WebM, MP3, WAV, M4A, OGG',
+        ),
+      );
     }
   },
 });
@@ -101,10 +150,33 @@ router.post(
   validateRequest({ body: createIngredientBodySchema }),
   asyncHandler(vaultController.createIngredient),
 );
+router.patch(
+  '/ingredients/:id',
+  validateRequest({ params: vaultIdParamsSchema, body: updateIngredientBodySchema }),
+  asyncHandler(vaultController.updateIngredient),
+);
 router.delete(
   '/ingredients/:id',
   validateRequest({ params: vaultIdParamsSchema }),
   asyncHandler(vaultController.deleteIngredient),
+);
+
+// Local Media Assets Library (Images, Videos, Audio — Multi-file upload)
+router.get('/assets', asyncHandler(vaultController.listMediaAssets));
+router.post(
+  '/assets',
+  mediaAssetUpload.array('files', 10),
+  asyncHandler(vaultController.uploadMediaAssets),
+);
+router.patch(
+  '/assets/:id',
+  validateRequest({ params: vaultIdParamsSchema, body: updateMediaAssetBodySchema }),
+  asyncHandler(vaultController.updateMediaAsset),
+);
+router.delete(
+  '/assets/:id',
+  validateRequest({ params: vaultIdParamsSchema }),
+  asyncHandler(vaultController.deleteMediaAsset),
 );
 
 export const vaultRoutes = router;

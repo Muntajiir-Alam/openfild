@@ -72,6 +72,20 @@ export const publishApi = studioApi.injectEndpoints({
         { type: 'PublishLog', id: body.projectId },
       ],
     }),
+    deletePublishLog: builder.mutation<
+      { id: string },
+      { logId: string; projectId: string }
+    >({
+      query: ({ logId }) => ({
+        url: `/publish/logs/${logId}`,
+        method: 'DELETE',
+      }),
+      transformResponse: (res: ApiSuccessResponse<{ id: string }>) => unwrapApiResponse(res),
+      invalidatesTags: (_res, _err, { projectId }) => [
+        { type: 'ProjectDetail', id: projectId },
+        { type: 'PublishLog', id: projectId },
+      ],
+    }),
   }),
 });
 
@@ -82,4 +96,5 @@ export const {
   usePublishProjectMutation,
   useRetryPublishLogMutation,
   useCreatePublishLogMutation,
+  useDeletePublishLogMutation,
 } = publishApi;

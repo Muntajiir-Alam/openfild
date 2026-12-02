@@ -240,3 +240,21 @@ export async function resumeBatch(batchId: string, userId?: string): Promise<Bat
   const summaries = await hydrateBatchProjects(doc);
   return toBatchDTO(doc, summaries);
 }
+
+export async function deleteBatch(
+  batchId: string,
+  userId?: string,
+): Promise<{ id: string }> {
+  const query = userId
+    ? { _id: new Types.ObjectId(batchId), userId: new Types.ObjectId(userId) }
+    : { _id: new Types.ObjectId(batchId) };
+  const deleted = await BatchModel.findOneAndDelete(query);
+  if (!deleted) {
+    throw new NotFoundError('Batch', batchId);
+  }
+  await ProjectModel.updateMany(
+    { batchId: deleted._id },
+    { $set: { batchId: null } },
+  );
+  return { id: batchId };
+}

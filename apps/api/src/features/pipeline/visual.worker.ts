@@ -141,6 +141,7 @@ export function createVisualWorker(): Worker<VisualGenJobData> {
           prompt: promptToUse,
           aspectRatio: targetAspectRatio,
           seed,
+          stylePreset: project.stylePreset,
         });
 
         await emitVisualJobProgress({

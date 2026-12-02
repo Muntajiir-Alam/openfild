@@ -82,6 +82,8 @@ export function createAudioWorker(): Worker<AudioTtsJobData> {
           throw new Error(`Project '${projectId}' not found`);
         }
 
+        const effectiveVoiceId = scene.voiceIdOverride?.trim() || project.voiceId;
+
         await emitAudioJobProgress({
           bullJob,
           jobId,
@@ -89,13 +91,13 @@ export function createAudioWorker(): Worker<AudioTtsJobData> {
           sceneId,
           progress: 15,
           status: 'ACTIVE',
-          message: `Synthesizing audio for Scene #${scene.orderIndex} (${project.voiceId})`,
+          message: `Synthesizing audio for Scene #${scene.orderIndex} (${effectiveVoiceId})`,
         });
 
-        // 2. Call Edge-TTS service -> apply FFmpeg Smart Silence Trim & Studio Voice EQ -> emit 65%
+        // 2. Call TTS cascade -> apply FFmpeg Smart Silence Trim & Studio Voice EQ -> emit 65%
         const ttsResult = await getTTSService().synthesizeSpeech({
           text: scene.narrationText,
-          voiceId: project.voiceId,
+          voiceId: effectiveVoiceId,
           rate: project.voiceSpeed || '+5%',
         });
 

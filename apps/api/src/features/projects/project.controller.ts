@@ -47,6 +47,12 @@ export async function deleteProject(req: AuthenticatedRequest, res: Response): P
   sendSuccess(res, result);
 }
 
+export async function duplicateProject(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const userId = requireAuthUserId(req);
+  const detail = await projectService.duplicateProject(req.params.id as string, userId);
+  sendSuccess(res, detail, 201);
+}
+
 export async function renderProject(req: AuthenticatedRequest, res: Response): Promise<void> {
   const userId = requireAuthUserId(req);
   const job = await projectService.triggerProjectRender(req.params.id as string, userId);

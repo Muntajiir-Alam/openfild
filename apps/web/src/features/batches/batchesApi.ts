@@ -47,6 +47,15 @@ export const batchesApi = studioApi.injectEndpoints({
         unwrapApiResponse(res),
       invalidatesTags: (_res, _err, id) => ['BatchList', { type: 'BatchDetail', id }],
     }),
+    deleteBatch: builder.mutation<{ id: string }, string>({
+      query: (id) => ({
+        url: `/batches/${id}`,
+        method: 'DELETE',
+      }),
+      transformResponse: (res: ApiSuccessResponse<{ id: string }>) =>
+        unwrapApiResponse(res),
+      invalidatesTags: ['BatchList', 'ProjectList'],
+    }),
   }),
 });
 
@@ -56,4 +65,5 @@ export const {
   useCreateBatchMutation,
   usePauseBatchMutation,
   useResumeBatchMutation,
+  useDeleteBatchMutation,
 } = batchesApi;

@@ -20,4 +20,16 @@ router.get(
   asyncHandler(jobController.getJob),
 );
 
+router.post(
+  '/:id/retry',
+  validateRequest({ params: jobController.jobIdParamsSchema }),
+  asyncHandler(jobController.retryJob),
+);
+
+router.delete(
+  '/:id',
+  validateRequest({ params: jobController.jobIdParamsSchema }),
+  asyncHandler(jobController.deleteJob),
+);
+
 export const jobRoutes = router;

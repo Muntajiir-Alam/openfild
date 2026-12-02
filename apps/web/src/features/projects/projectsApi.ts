@@ -2,6 +2,8 @@ import {
   AgentEditResponse,
   AgentMacroId,
   ApiSuccessResponse,
+  CopilotChatMessageInput,
+  CopilotChatResponse,
   CreateProjectInput,
   GenerateThumbnailInput,
   JobDTO,
@@ -55,6 +57,14 @@ export const projectsApi = studioApi.injectEndpoints({
         method: 'DELETE',
       }),
       transformResponse: (res: ApiSuccessResponse<{ id: string }>) => unwrapApiResponse(res),
+      invalidatesTags: ['ProjectList'],
+    }),
+    duplicateProject: builder.mutation<ProjectDetailDTO, string>({
+      query: (id) => ({
+        url: `/projects/${id}/duplicate`,
+        method: 'POST',
+      }),
+      transformResponse: (res: ApiSuccessResponse<ProjectDetailDTO>) => unwrapApiResponse(res),
       invalidatesTags: ['ProjectList'],
     }),
     renderProject: builder.mutation<JobDTO, string>({
@@ -197,6 +207,23 @@ export const projectsApi = studioApi.injectEndpoints({
         { type: 'ProjectDetail', id: projectId },
       ],
     }),
+    copilotChatProject: builder.mutation<
+      CopilotChatResponse,
+      {
+        id: string;
+        message: string;
+        history?: CopilotChatMessageInput[];
+        generateImages?: boolean;
+      }
+    >({
+      query: ({ id, message, history = [], generateImages = true }) => ({
+        url: `/projects/${id}/copilot-chat`,
+        method: 'POST',
+        body: { message, history, generateImages },
+      }),
+      transformResponse: (res: ApiSuccessResponse<CopilotChatResponse>) =>
+        unwrapApiResponse(res),
+    }),
   }),
 });
 
@@ -206,6 +233,7 @@ export const {
   useCreateProjectMutation,
   useUpdateProjectMutation,
   useDeleteProjectMutation,
+  useDuplicateProjectMutation,
   useRenderProjectMutation,
   useAnalyzeProjectMutation,
   useGenerateProjectAudioMutation,
@@ -213,6 +241,7 @@ export const {
   useUpdateProjectAudioSettingsMutation,
   useSaveProjectTimelineMutation,
   useAgentEditProjectMutation,
+  useCopilotChatProjectMutation,
   useStartAutoPilotMutation,
   usePauseAutoPilotMutation,
   useResumeAutoPilotMutation,

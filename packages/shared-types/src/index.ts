@@ -6,3 +6,5 @@ export * from './vault';
 export * from './auth';
 export * from './batch';
 export * from './analytics';
+export * from './opuscarStyles';
+export * from './templates';

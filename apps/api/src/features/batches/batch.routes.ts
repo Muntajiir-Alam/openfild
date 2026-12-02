@@ -35,4 +35,10 @@ router.post(
   asyncHandler(batchController.resumeBatch),
 );
 
+router.delete(
+  '/:id',
+  validateRequest({ params: batchIdParamsSchema }),
+  asyncHandler(batchController.deleteBatch),
+);
+
 export const batchRoutes = router;

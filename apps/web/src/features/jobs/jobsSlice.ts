@@ -58,6 +58,9 @@ const jobsSlice = createSlice({
       state.liveProgressByJobId = {};
       state.eventLog = [];
     },
+    removeJobFromFeed(state, action: PayloadAction<string>) {
+      delete state.liveProgressByJobId[action.payload];
+    },
   },
 });
 
@@ -66,5 +69,6 @@ export const {
   receiveJobProgress,
   receiveJobFailed,
   clearProjectJobFeed,
+  removeJobFromFeed,
 } = jobsSlice.actions;
 export const jobsReducer = jobsSlice.reducer;

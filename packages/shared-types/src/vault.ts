@@ -103,3 +103,58 @@ export interface AttachedIngredient {
   imageUrl: string;
   label: string;
 }
+
+export interface UpdateIngredientInput {
+  name?: string;
+  category?: IngredientCategory;
+  promptNotes?: string | null;
+}
+
+export const MEDIA_ASSET_CATEGORIES = ['image', 'video', 'audio'] as const;
+export type MediaAssetCategory = (typeof MEDIA_ASSET_CATEGORIES)[number];
+
+export interface MediaAssetDTO {
+  id: string;
+  name: string;
+  category: MediaAssetCategory;
+  mediaUrl: string;
+  mimeType: string;
+  fileSizeBytes: number;
+  tags: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UpdateMediaAssetInput {
+  name?: string;
+  tags?: string[];
+}
+
+export interface CrawledVideoCandidate {
+  id: string;
+  title: string;
+  videoUrl: string;
+  previewImageUrl: string | null;
+  source: 'pexels' | 'pixabay' | 'wikimedia' | 'archive' | 'opuscar_motion';
+  durationSec: number | null;
+  width: number | null;
+  height: number | null;
+}
+
+export interface CopilotChatImage {
+  url: string;
+  caption: string;
+  prompt: string;
+  provider: string;
+}
+
+export interface CopilotChatMessageInput {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface CopilotChatResponse {
+  replyMarkdown: string;
+  images: CopilotChatImage[];
+  summary?: string;
+}

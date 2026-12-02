@@ -1,9 +1,14 @@
 import {
+  ASPECT_RATIOS,
+  AspectRatio,
   AutoPilotFailedPayload,
   AutoPilotProgressPayload,
   AutoPilotReadyForPublishPayload,
+  CAMERA_MOTIONS,
+  CameraMotion,
   JobFailedPayload,
   JobProgressPayload,
+  OPUSCAR_STYLES,
   ProjectThumbnailReadyPayload,
   PublishStatusPayload,
   SOCKET_EVENTS,
@@ -11,19 +16,26 @@ import {
 } from '@studio/shared-types';
 import {
   AlertTriangle,
+  BookmarkPlus,
   Check,
+  Copy,
   Download,
+  Edit3,
   Film,
+  FolderOpen,
   ImageIcon,
   Loader2,
   Mic,
   Music,
+  Plus,
   Radio,
   Sparkles,
+  Trash2,
   Users,
   Video,
+  X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { useAppDispatch, useAppSelector } from '@/app/store';
 import { useGetBgmTracksQuery } from '@/features/audio/audioApi';
 import { VoiceSelector } from '@/features/audio/components/VoiceSelector';
@@ -42,6 +54,8 @@ import {
 import {
   projectsApi,
   useAnalyzeProjectMutation,
+  useDeleteProjectMutation,
+  useDuplicateProjectMutation,
   useGenerateProjectAudioMutation,
   useGenerateProjectVisualsMutation,
   useGetProjectDetailQuery,
@@ -50,15 +64,25 @@ import {
   useUpdateProjectMutation,
 } from '@/features/projects/projectsApi';
 import {
+  setActiveProjectId,
   setActiveView,
   setStudioSectionFocus,
 } from '@/features/projects/projectsSlice';
+import { useCreateTemplateMutation } from '@/features/projects/templatesApi';
 import { PublishQueue } from '@/features/publish/components/PublishQueue';
 import { publishApi } from '@/features/publish/publishApi';
+import {
+  useCreateSceneMutation,
+  useReorderScenesMutation,
+} from '@/features/scenes/scenesApi';
 import { TimelineStudio } from '@/features/timeline/TimelineStudio';
 import { updateBgmTrack } from '@/features/timeline/timelineSlice';
 import { ThumbnailCard } from '@/features/projects/ThumbnailCard';
+import { AssetPickerModal } from '@/features/vault/components/AssetPickerModal';
 import { getSocketClient } from '@/shared/realtime/socketClient';
+import { ConfirmModal } from '@/shared/ui/ConfirmModal';
+import { SceneBoardSkeleton } from '@/shared/ui/Skeletons';
+import { pushToast } from '@/shared/ui/toastSlice';
 import { SceneCard } from './SceneCard';
 
 interface SceneBoardProps {
@@ -96,6 +120,30 @@ export function SceneBoard({ projectId }: SceneBoardProps) {
   const [liveAutoPilot, setLiveAutoPilot] = useState<AutoPilotProgressPayload | null>(
     null,
   );
+  const [duplicateProject, { isLoading: isDuplicatingProject }] =
+    useDuplicateProjectMutation();
+  const [deleteProject, { isLoading: isDeletingProject }] =
+    useDeleteProjectMutation();
+  const [createTemplate, { isLoading: isSavingTemplate }] =
+    useCreateTemplateMutation();
+  const [createScene, { isLoading: isCreatingScene }] = useCreateSceneMutation();
+  const [reorderScenes] = useReorderScenesMutation();
+
+  const [confirmDeleteProjectOpen, setConfirmDeleteProjectOpen] = useState(false);
+  const [editProjectModalOpen, setEditProjectModalOpen] = useState(false);
+  const [addSceneModalOpen, setAddSceneModalOpen] = useState(false);
+  const [bgmPickerOpen, setBgmPickerOpen] = useState(false);
+
+  const [editTitle, setEditTitle] = useState('');
+  const [editStylePreset, setEditStylePreset] = useState('');
+  const [editAspectRatio, setEditAspectRatio] = useState<AspectRatio>('9:16');
+  const [editVoiceSpeed, setEditVoiceSpeed] = useState('+5%');
+  const [editRawScript, setEditRawScript] = useState('');
+
+  const [newSceneNarration, setNewSceneNarration] = useState('');
+  const [newScenePrompt, setNewScenePrompt] = useState('');
+  const [newSceneMotion, setNewSceneMotion] = useState<CameraMotion>('zoom_in');
+  const [newSceneDuration, setNewSceneDuration] = useState(4);
 
   useEffect(() => {
     if (data?.jobs) {
@@ -374,12 +422,7 @@ export function SceneBoard({ projectId }: SceneBoardProps) {
   }, [studioSectionFocus, dispatch]);
 
   if (isLoading) {
-    return (
-      <div className="flex h-64 items-center justify-center gap-2 text-sm text-[#6B7280]">
-        <Loader2 className="h-5 w-5 animate-spin text-[#22C55E]" />
-        Loading project workspace...
-      </div>
-    );
+    return <SceneBoardSkeleton />;
   }
 
   if (isError || !data) {
@@ -461,10 +504,76 @@ export function SceneBoard({ projectId }: SceneBoardProps) {
       {/* Studio Action Header Card */}
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#E6EBE8] bg-white p-5 shadow-sm">
         <div>
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             <h2 className="text-xl font-semibold tracking-tight text-[#111827]">
               {project.title}
             </h2>
+            <button
+              type="button"
+              onClick={() => {
+                setEditTitle(project.title);
+                setEditStylePreset(project.stylePreset);
+                setEditAspectRatio(project.aspectRatio);
+                setEditVoiceSpeed(project.voiceSpeed);
+                setEditRawScript(project.rawScript);
+                setEditProjectModalOpen(true);
+              }}
+              title="Edit project details, style, aspect ratio & script"
+              className="rounded-full border border-[#E6EBE8] bg-[#F5F7F6] p-1.5 text-[#6B7280] hover:border-[#22C55E] hover:text-[#111827]"
+            >
+              <Edit3 className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              disabled={isDuplicatingProject}
+              onClick={async () => {
+                const cloned = await duplicateProject(project.id).unwrap();
+                dispatch(
+                  pushToast({
+                    title: 'Project duplicated',
+                    message: cloned.project.title,
+                    variant: 'success',
+                  }),
+                );
+                dispatch(setActiveProjectId(cloned.project.id));
+              }}
+              title="Duplicate project"
+              className="rounded-full border border-[#E6EBE8] bg-[#F5F7F6] p-1.5 text-[#6B7280] hover:border-[#22C55E] hover:text-[#111827]"
+            >
+              <Copy className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              disabled={isSavingTemplate}
+              onClick={async () => {
+                await createTemplate({
+                  title: project.title,
+                  description: `Saved from project (${project.aspectRatio} · ${project.stylePreset})`,
+                  rawScript: project.rawScript,
+                  stylePreset: project.stylePreset,
+                  voiceId: project.voiceId,
+                  aspectRatio: project.aspectRatio,
+                }).unwrap();
+                dispatch(
+                  pushToast({
+                    title: 'Saved as Reusable Template',
+                    variant: 'success',
+                  }),
+                );
+              }}
+              title="Save project as template"
+              className="rounded-full border border-[#E6EBE8] bg-[#F5F7F6] p-1.5 text-[#15803D] hover:bg-[#DCEADF]"
+            >
+              <BookmarkPlus className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirmDeleteProjectOpen(true)}
+              title="Delete project"
+              className="rounded-full border border-[#E6EBE8] bg-[#F5F7F6] p-1.5 text-[#EF4444] hover:bg-red-50"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
             <span className="inline-flex items-center gap-1.5 rounded-full border border-[#E6EBE8] bg-[#F5F7F6] px-2.5 py-0.5 text-[11px] font-medium text-[#111827]">
               <Radio
                 className={`h-3 w-3 ${socketConnected ? 'text-[#22C55E]' : 'text-gray-400'}`}
@@ -719,14 +828,22 @@ export function SceneBoard({ projectId }: SceneBoardProps) {
             </select>
           </div>
 
-          <div className="md:col-span-4">
+          <div className="md:col-span-4 flex items-center gap-1.5">
             <input
               type="text"
               value={bgmUrlDraft}
               onChange={(e) => setBgmUrlDraft(e.target.value)}
-              placeholder="Paste custom MP3/WAV URL or leave blank"
+              placeholder="Paste custom MP3/WAV URL or pick local"
               className="w-full rounded-xl border border-[#E6EBE8] bg-[#F5F7F6] px-3 py-2 text-xs text-[#111827] placeholder-gray-400 focus:border-[#22C55E] focus:bg-white focus:outline-none"
             />
+            <button
+              type="button"
+              onClick={() => setBgmPickerOpen(true)}
+              title="Pick or upload local BGM track"
+              className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-[#E6EBE8] bg-[#F5F7F6] px-2.5 py-2 text-xs font-semibold text-[#111827] hover:border-[#22C55E] hover:bg-[#DCEADF]/60"
+            >
+              <FolderOpen className="h-3.5 w-3.5 text-[#15803D]" />
+            </button>
           </div>
 
           <div className="flex items-center gap-3 md:col-span-2">
@@ -848,17 +965,32 @@ export function SceneBoard({ projectId }: SceneBoardProps) {
               Storyboard Scenes ({scenes.length})
             </h2>
           </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setNewSceneNarration('');
+              setNewScenePrompt('');
+              setNewSceneMotion('zoom_in');
+              setNewSceneDuration(4);
+              setAddSceneModalOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#0F1712] px-4 py-1.5 text-xs font-semibold text-white transition hover:bg-[#1C2A21]"
+          >
+            <Plus className="h-3.5 w-3.5 text-[#22C55E]" />
+            Add New Scene
+          </button>
         </div>
 
         {scenes.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-[#E6EBE8] bg-white p-10 text-center text-sm text-[#6B7280]">
             {project.status === 'ANALYZING'
               ? 'LLM Script Analyzer is breaking your script into scenes...'
-              : 'No scenes yet. Click "Analyze Script" to generate storyboard scenes.'}
+              : 'No scenes yet. Click "Analyze Script" or "Add New Scene" to begin.'}
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
-            {scenes.map((scene) => (
+            {scenes.map((scene, idx) => (
               <SceneCard
                 key={scene.id}
                 scene={scene}
@@ -866,6 +998,26 @@ export function SceneBoard({ projectId }: SceneBoardProps) {
                 activeVisualJob={activeVisualBySceneId[scene.id]}
                 activeAudioJob={activeAudioBySceneId[scene.id]}
                 failedJob={failedJobBySceneId[scene.id]}
+                canMoveUp={idx > 0}
+                canMoveDown={idx < scenes.length - 1}
+                onMoveUp={async () => {
+                  if (idx <= 0) return;
+                  const ids = scenes.map((s) => s.id);
+                  [ids[idx - 1], ids[idx]] = [ids[idx]!, ids[idx - 1]!];
+                  await reorderScenes({
+                    projectId: project.id,
+                    orderedSceneIds: ids,
+                  }).unwrap();
+                }}
+                onMoveDown={async () => {
+                  if (idx >= scenes.length - 1) return;
+                  const ids = scenes.map((s) => s.id);
+                  [ids[idx], ids[idx + 1]] = [ids[idx + 1]!, ids[idx]!];
+                  await reorderScenes({
+                    projectId: project.id,
+                    orderedSceneIds: ids,
+                  }).unwrap();
+                }}
               />
             ))}
           </div>
@@ -887,6 +1039,294 @@ export function SceneBoard({ projectId }: SceneBoardProps) {
       <div ref={publishSectionRef} id="publish-section">
         <PublishQueue project={project} initialLogs={publishLogs} />
       </div>
+
+      {/* Edit Project Modal */}
+      {editProjectModalOpen && (
+        <div className="fixed inset-0 z-[75] flex items-center justify-center bg-[#0B120D]/80 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-xl rounded-2xl border border-[#E6EBE8] bg-white p-6 shadow-2xl">
+            <div className="mb-4 flex items-center justify-between">
+              <h3 className="text-base font-semibold text-[#111827]">
+                Edit Project Settings
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditProjectModalOpen(false)}
+                className="rounded-lg p-1 text-gray-400 hover:bg-gray-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form
+              onSubmit={async (e: FormEvent) => {
+                e.preventDefault();
+                await updateProject({
+                  id: project.id,
+                  body: {
+                    title: editTitle.trim(),
+                    stylePreset: editStylePreset,
+                    aspectRatio: editAspectRatio,
+                    voiceSpeed: editVoiceSpeed,
+                    rawScript: editRawScript.trim(),
+                  },
+                }).unwrap();
+                dispatch(pushToast({ title: 'Project updated', variant: 'success' }));
+                setEditProjectModalOpen(false);
+              }}
+              className="space-y-4 text-xs"
+            >
+              <div>
+                <label className="mb-1 block text-[10px] font-semibold uppercase text-[#6B7280]">
+                  Project Title
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editTitle}
+                  onChange={(e) => setEditTitle(e.target.value)}
+                  className="w-full rounded-xl border border-[#E6EBE8] bg-[#F5F7F6] px-3 py-2 text-[#111827]"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div>
+                  <label className="mb-1 block text-[10px] font-semibold uppercase text-[#6B7280]">
+                    Style Preset
+                  </label>
+                  <select
+                    value={editStylePreset}
+                    onChange={(e) => setEditStylePreset(e.target.value)}
+                    className="w-full rounded-xl border border-[#E6EBE8] bg-[#F5F7F6] px-2.5 py-2 text-[#111827]"
+                  >
+                    {OPUSCAR_STYLES.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-[10px] font-semibold uppercase text-[#6B7280]">
+                    Aspect Ratio
+                  </label>
+                  <select
+                    value={editAspectRatio}
+                    onChange={(e) => setEditAspectRatio(e.target.value as AspectRatio)}
+                    className="w-full rounded-xl border border-[#E6EBE8] bg-[#F5F7F6] px-2.5 py-2 text-[#111827]"
+                  >
+                    {ASPECT_RATIOS.map((r) => (
+                      <option key={r} value={r}>
+                        {r}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-[10px] font-semibold uppercase text-[#6B7280]">
+                    Voice Speed
+                  </label>
+                  <select
+                    value={editVoiceSpeed}
+                    onChange={(e) => setEditVoiceSpeed(e.target.value)}
+                    className="w-full rounded-xl border border-[#E6EBE8] bg-[#F5F7F6] px-2.5 py-2 text-[#111827]"
+                  >
+                    {['-15%', '-5%', '+0%', '+5%', '+12%', '+20%'].map((spd) => (
+                      <option key={spd} value={spd}>
+                        {spd}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[10px] font-semibold uppercase text-[#6B7280]">
+                  Raw Script
+                </label>
+                <textarea
+                  rows={5}
+                  required
+                  value={editRawScript}
+                  onChange={(e) => setEditRawScript(e.target.value)}
+                  className="w-full rounded-xl border border-[#E6EBE8] bg-[#F5F7F6] px-3 py-2 text-[#111827]"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditProjectModalOpen(false)}
+                  className="rounded-full border border-[#E6EBE8] bg-[#F5F7F6] px-4 py-2 font-semibold text-[#111827]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="rounded-full bg-[#0F1712] px-5 py-2 font-semibold text-white hover:bg-[#1C2A21]"
+                >
+                  Save Project
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Add Scene Modal */}
+      {addSceneModalOpen && (
+        <div className="fixed inset-0 z-[75] flex items-center justify-center bg-[#0B120D]/80 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-lg rounded-2xl border border-[#E6EBE8] bg-white p-6 shadow-2xl">
+            <div className="mb-4 flex items-center justify-between">
+              <h3 className="text-base font-semibold text-[#111827]">
+                Add Custom Scene
+              </h3>
+              <button
+                type="button"
+                onClick={() => setAddSceneModalOpen(false)}
+                className="rounded-lg p-1 text-gray-400 hover:bg-gray-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form
+              onSubmit={async (e: FormEvent) => {
+                e.preventDefault();
+                await createScene({
+                  projectId: project.id,
+                  body: {
+                    narrationText: newSceneNarration.trim(),
+                    visualPrompt: newScenePrompt.trim(),
+                    cameraMotion: newSceneMotion,
+                    estimatedDurationSec: newSceneDuration,
+                  },
+                }).unwrap();
+                dispatch(
+                  pushToast({
+                    title: 'New scene added to storyboard',
+                    variant: 'success',
+                  }),
+                );
+                setAddSceneModalOpen(false);
+              }}
+              className="space-y-4 text-xs"
+            >
+              <div>
+                <label className="mb-1 block text-[10px] font-semibold uppercase text-[#6B7280]">
+                  Narration / Subtitle Text
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  value={newSceneNarration}
+                  onChange={(e) => setNewSceneNarration(e.target.value)}
+                  placeholder="What the narrator says in this scene..."
+                  className="w-full rounded-xl border border-[#E6EBE8] bg-[#F5F7F6] px-3 py-2 text-[#111827]"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[10px] font-semibold uppercase text-[#6B7280]">
+                  Visual Description Prompt
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  value={newScenePrompt}
+                  onChange={(e) => setNewScenePrompt(e.target.value)}
+                  placeholder="Describe the scene image or stock video subject..."
+                  className="w-full rounded-xl border border-[#E6EBE8] bg-[#F5F7F6] px-3 py-2 text-[#111827]"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-[10px] font-semibold uppercase text-[#6B7280]">
+                    Camera Motion
+                  </label>
+                  <select
+                    value={newSceneMotion}
+                    onChange={(e) => setNewSceneMotion(e.target.value as CameraMotion)}
+                    className="w-full rounded-xl border border-[#E6EBE8] bg-[#F5F7F6] px-3 py-2 text-[#111827]"
+                  >
+                    {CAMERA_MOTIONS.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[10px] font-semibold uppercase text-[#6B7280]">
+                    Estimated Duration (sec)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={30}
+                    value={newSceneDuration}
+                    onChange={(e) => setNewSceneDuration(Number(e.target.value))}
+                    className="w-full rounded-xl border border-[#E6EBE8] bg-[#F5F7F6] px-3 py-2 text-[#111827]"
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAddSceneModalOpen(false)}
+                  className="rounded-full border border-[#E6EBE8] bg-[#F5F7F6] px-4 py-2 font-semibold text-[#111827]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isCreatingScene}
+                  className="rounded-full bg-[#0F1712] px-5 py-2 font-semibold text-white hover:bg-[#1C2A21] disabled:opacity-50"
+                >
+                  {isCreatingScene ? 'Adding...' : 'Add Scene'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      <AssetPickerModal
+        open={bgmPickerOpen}
+        title="Pick or Upload Custom BGM Audio"
+        allowedCategories={['audio']}
+        onSelect={(asset) => {
+          setBgmUrlDraft(asset.mediaUrl);
+          setBgmPickerOpen(false);
+          dispatch(
+            pushToast({
+              title: `Selected BGM "${asset.name}"`,
+              message: 'Click Save Audio to apply to project mix.',
+              variant: 'info',
+            }),
+          );
+        }}
+        onClose={() => setBgmPickerOpen(false)}
+      />
+
+      <ConfirmModal
+        open={confirmDeleteProjectOpen}
+        title={`Delete "${project.title}"?`}
+        description="This permanently removes this video project, all scenes, voiceovers, renders, and publish logs."
+        isLoading={isDeletingProject}
+        onCancel={() => setConfirmDeleteProjectOpen(false)}
+        onConfirm={async () => {
+          await deleteProject(project.id).unwrap();
+          dispatch(
+            pushToast({
+              title: 'Project deleted',
+              message: project.title,
+              variant: 'info',
+            }),
+          );
+          dispatch(setActiveProjectId(null));
+          dispatch(setActiveView('dashboard'));
+          setConfirmDeleteProjectOpen(false);
+        }}
+      />
     </div>
   );
 }

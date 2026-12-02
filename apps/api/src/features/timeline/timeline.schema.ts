@@ -160,6 +160,22 @@ export const agentEditBodySchema = z
     path: ['instruction'],
   });
 
+export const copilotChatBodySchema = z.object({
+  message: z.string().trim().min(2).max(2000),
+  history: z
+    .array(
+      z.object({
+        role: z.enum(['user', 'assistant']),
+        content: z.string().max(2000),
+      }),
+    )
+    .max(12)
+    .optional()
+    .default([]),
+  generateImages: z.boolean().optional().default(true),
+});
+
 export type SaveTimelineBody = z.infer<typeof timelineStateSchema>;
 export type AgentEditBody = z.infer<typeof agentEditBodySchema>;
+export type CopilotChatBody = z.infer<typeof copilotChatBodySchema>;
 

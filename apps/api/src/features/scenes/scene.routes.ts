@@ -6,11 +6,16 @@ import { validateRequest } from '../../shared/middleware/validate';
 import { asyncHandler } from '../../shared/utils/http';
 import * as sceneController from './scene.controller';
 import {
+  assignMediaBodySchema,
+  crawlVideoBodySchema,
+  createSceneBodySchema,
   generateTakesBodySchema,
   projectScenesParamsSchema,
   regenerateVisualBodySchema,
+  reorderScenesBodySchema,
   sceneIdParamsSchema,
   selectTakeBodySchema,
+  takeParamsSchema,
   updateSceneBodySchema,
 } from './scene.schema';
 
@@ -38,14 +43,54 @@ const mediaUpload = multer({
   },
 });
 
+const audioUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: 25 * 1024 * 1024, // 25MB max for custom scene voiceovers
+  },
+  fileFilter: (_req, file, cb) => {
+    const allowedMimes = [
+      'audio/mpeg',
+      'audio/mp3',
+      'audio/wav',
+      'audio/x-wav',
+      'audio/mp4',
+      'audio/m4a',
+      'audio/ogg',
+      'audio/webm',
+    ];
+    const allowedExts = ['.mp3', '.wav', '.m4a', '.ogg', '.webm'];
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    if (allowedMimes.includes(file.mimetype.toLowerCase()) || allowedExts.includes(ext)) {
+      cb(null, true);
+    } else {
+      cb(new Error('Only .mp3, .wav, .m4a, .ogg, and .webm audio files are supported'));
+    }
+  },
+});
+
 const router = Router();
 
 router.use(requireAuth);
+
+router.get('/crawl-videos', asyncHandler(sceneController.crawlVideosSearch));
 
 router.get(
   '/project/:projectId',
   validateRequest({ params: projectScenesParamsSchema }),
   asyncHandler(sceneController.listProjectScenes),
+);
+
+router.post(
+  '/project/:projectId',
+  validateRequest({ params: projectScenesParamsSchema, body: createSceneBodySchema }),
+  asyncHandler(sceneController.createScene),
+);
+
+router.patch(
+  '/project/:projectId/reorder',
+  validateRequest({ params: projectScenesParamsSchema, body: reorderScenesBodySchema }),
+  asyncHandler(sceneController.reorderScenes),
 );
 
 router.get(
@@ -58,6 +103,18 @@ router.patch(
   '/:id',
   validateRequest({ params: sceneIdParamsSchema, body: updateSceneBodySchema }),
   asyncHandler(sceneController.updateScene),
+);
+
+router.delete(
+  '/:id',
+  validateRequest({ params: sceneIdParamsSchema }),
+  asyncHandler(sceneController.deleteScene),
+);
+
+router.post(
+  '/:id/duplicate',
+  validateRequest({ params: sceneIdParamsSchema }),
+  asyncHandler(sceneController.duplicateScene),
 );
 
 router.post(
@@ -84,11 +141,36 @@ router.patch(
   asyncHandler(sceneController.selectSceneTake),
 );
 
+router.delete(
+  '/:id/takes/:takeId',
+  validateRequest({ params: takeParamsSchema }),
+  asyncHandler(sceneController.deleteSceneTake),
+);
+
 router.post(
   '/:id/attach-media',
   validateRequest({ params: sceneIdParamsSchema }),
   mediaUpload.single('file'),
   asyncHandler(sceneController.attachMedia),
+);
+
+router.patch(
+  '/:id/assign-media',
+  validateRequest({ params: sceneIdParamsSchema, body: assignMediaBodySchema }),
+  asyncHandler(sceneController.assignMedia),
+);
+
+router.post(
+  '/:id/attach-audio',
+  validateRequest({ params: sceneIdParamsSchema }),
+  audioUpload.single('file'),
+  asyncHandler(sceneController.attachAudio),
+);
+
+router.post(
+  '/:id/crawl-video',
+  validateRequest({ params: sceneIdParamsSchema, body: crawlVideoBodySchema }),
+  asyncHandler(sceneController.crawlSceneVideo),
 );
 
 export const sceneRoutes = router;

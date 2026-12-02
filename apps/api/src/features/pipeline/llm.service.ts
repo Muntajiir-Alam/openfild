@@ -99,18 +99,22 @@ ${lockedCharacters
   .join('\n')}\n`
       : '';
 
-  return `You are a world-class AI Video Director, Storyboard Architect, and Viral Script Adapter.
+  return `You are a world-class AI Film Director (Lemo-Opuscar architecture), Storyboard Architect, and Viral Script Adapter.
 Your task is to break the user's raw narration script into a structured, high-retention storyboard JSON.
 
 TARGET FORMAT & PACING:
 - Aspect Ratio: ${aspectRatio}
 - Target Scene Duration: ${sceneDurationGuidance}
-- Style Preset (${preset.id} - ${preset.label}):
+- Opuscar Style Preset (${preset.id} — ${preset.label} | Family: ${preset.category}):
   - Style Keywords: ${preset.styleKeywords}
   - Lighting: ${preset.lighting}
   - Color Palette: ${preset.colorPalette}
   - Pacing Rule: ${preset.pacingRule}
 ${lockedCharBlock}
+
+OPUSCAR DIRECTION DISCIPLINE:
+- Give each scene a single clear visual metaphor or focal subject (avoid crowded prompts).
+- Vary cameraMotion across adjacent beats so consecutive scenes feel kinetic and intentionally edited.
 
 STRICT OUTPUT RULES:
 1. Return ONLY valid JSON (no markdown fences, no commentary, no extra keys outside the required schema).

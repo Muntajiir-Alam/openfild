@@ -5,6 +5,7 @@ import {
   AutoPilotMacroId,
   BatchDTO,
   BatchProjectSummaryDTO,
+  OPUSCAR_STYLES,
   PUBLISH_PLATFORMS,
   PublishPlatform,
 } from '@studio/shared-types';
@@ -29,8 +30,11 @@ import { VoiceSelector } from '@/features/audio/components/VoiceSelector';
 import { setActiveProjectId } from '@/features/projects/projectsSlice';
 import { useGetSocialAccountsQuery } from '@/features/publish/publishApi';
 import { useGetBrandKitsQuery } from '@/features/vault/vaultApi';
+import { ConfirmModal } from '@/shared/ui/ConfirmModal';
+import { pushToast } from '@/shared/ui/toastSlice';
 import {
   useCreateBatchMutation,
+  useDeleteBatchMutation,
   useGetBatchesQuery,
   usePauseBatchMutation,
   useResumeBatchMutation,
@@ -42,13 +46,10 @@ interface ScriptRow {
   rawScript: string;
 }
 
-const STYLE_PRESETS = [
-  { value: 'dark_documentary', label: 'Dark Documentary' },
-  { value: '2d_anime', label: '2D Anime' },
-  { value: 'cinematic_history', label: 'Cinematic History' },
-  { value: 'minimalist_stickman', label: 'Minimalist Stickman' },
-  { value: '3d_pixar', label: '3D Pixar' },
-];
+const STYLE_PRESETS = OPUSCAR_STYLES.map((s) => ({
+  value: s.id,
+  label: `${s.label} — ${s.category}`,
+}));
 
 const MACRO_LABELS: Record<AutoPilotMacroId, string> = {
   VIRAL_SHORTS: '⚡ Viral Fast-Paced Shorts',
@@ -173,6 +174,8 @@ export function BatchFactoryPage() {
     useCreateBatchMutation();
   const [pauseBatch, { isLoading: isPausing }] = usePauseBatchMutation();
   const [resumeBatch, { isLoading: isResuming }] = useResumeBatchMutation();
+  const [deleteBatch, { isLoading: isDeletingBatch }] = useDeleteBatchMutation();
+  const [pendingDeleteBatch, setPendingDeleteBatch] = useState<BatchDTO | null>(null);
 
   const [batchName, setBatchName] = useState('');
   const [brandKitId, setBrandKitId] = useState('');
@@ -782,6 +785,14 @@ export function BatchFactoryPage() {
                           Resume Batch
                         </button>
                       )}
+                      <button
+                        type="button"
+                        onClick={() => setPendingDeleteBatch(batch)}
+                        title="Delete batch"
+                        className="rounded-full border border-[#E6EBE8] bg-[#F5F7F6] p-1.5 text-[#EF4444] hover:bg-red-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
                     </div>
                   </div>
 
@@ -876,6 +887,20 @@ export function BatchFactoryPage() {
           </div>
         )}
       </div>
+
+      <ConfirmModal
+        open={Boolean(pendingDeleteBatch)}
+        title={`Delete Batch "${pendingDeleteBatch?.name}"?`}
+        description="Removes this batch series tracker (individual generated projects stay available unless deleted)."
+        isLoading={isDeletingBatch}
+        onCancel={() => setPendingDeleteBatch(null)}
+        onConfirm={async () => {
+          if (!pendingDeleteBatch) return;
+          await deleteBatch(pendingDeleteBatch.id).unwrap();
+          dispatch(pushToast({ title: 'Batch deleted', variant: 'info' }));
+          setPendingDeleteBatch(null);
+        }}
+      />
     </div>
   );
 }

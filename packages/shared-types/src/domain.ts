@@ -121,8 +121,13 @@ export interface VoicePreset {
   name: string;
   language: string;
   gender: 'Male' | 'Female';
-  provider: 'edge-tts' | 'elevenlabs';
+  /** Which TTS engine provides this voice */
+  provider: 'edge-tts' | 'elevenlabs' | 'gemini' | 'openai';
   styleNote: string;
+  /** Short sample sentence in the voice's language (shown in preview) */
+  sampleText?: string;
+  /** Searchable tags e.g. ['hindi', 'male', 'warm'] */
+  tags?: string[];
 }
 
 export interface BgmTrackPreset {
@@ -189,6 +194,7 @@ export interface SceneDTO {
   mood: string | null;
   estimatedDurationSec: number | null;
   characterSheetIds: string[];
+  voiceIdOverride?: string | null;
   audioUrl: string | null;
   wordTimestamps: WordTimestamp[] | Record<string, unknown> | null;
   durationMs: number | null;
@@ -296,8 +302,22 @@ export interface UpdateSceneInput {
   mood?: string;
   estimatedDurationSec?: number;
   characterSheetIds?: string[];
+  voiceIdOverride?: string | null;
+  attachedIngredients?: AttachedIngredient[];
+  mediaUrl?: string | null;
+  mediaType?: MediaType;
   regenerate?: boolean;
   regenerateType?: 'VISUAL' | 'AUDIO' | 'BOTH';
+}
+
+export interface CreateSceneInput {
+  narrationText: string;
+  visualPrompt: string;
+  cameraMotion?: CameraMotion;
+  mood?: string | null;
+  estimatedDurationSec?: number | null;
+  voiceIdOverride?: string | null;
+  insertAtIndex?: number;
 }
 
 export interface CreatePublishLogInput {

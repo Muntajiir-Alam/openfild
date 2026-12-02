@@ -20,6 +20,8 @@ export const studioApi = createApi({
     'VaultCharacter',
     'VaultBrandKit',
     'VaultIngredient',
+    'VaultMediaAsset',
+    'Template',
     'BatchList',
     'BatchDetail',
     'Analytics',

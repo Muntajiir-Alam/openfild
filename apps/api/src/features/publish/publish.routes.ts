@@ -35,4 +35,11 @@ router.post(
   asyncHandler(publishController.retryPublishLog),
 );
 
+router.delete(
+  '/logs/:logId',
+  requireAuth,
+  validateRequest({ params: publishLogIdParamsSchema }),
+  asyncHandler(publishController.deletePublishLog),
+);
+
 export const publishRoutes = router;

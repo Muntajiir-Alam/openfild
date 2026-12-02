@@ -6,8 +6,12 @@ import {
   CreateCharacterInput,
   IngredientCategory,
   IngredientDTO,
+  MediaAssetCategory,
+  MediaAssetDTO,
   UpdateBrandKitInput,
   UpdateCharacterInput,
+  UpdateIngredientInput,
+  UpdateMediaAssetInput,
 } from '@studio/shared-types';
 import { studioApi, unwrapApiResponse } from '@/shared/api/studioApi';
 
@@ -156,6 +160,19 @@ export const vaultApi = studioApi.injectEndpoints({
         unwrapApiResponse(res),
       invalidatesTags: ['VaultIngredient'],
     }),
+    updateIngredient: builder.mutation<
+      IngredientDTO,
+      { id: string; body: UpdateIngredientInput }
+    >({
+      query: ({ id, body }) => ({
+        url: `/vault/ingredients/${id}`,
+        method: 'PATCH',
+        body,
+      }),
+      transformResponse: (res: ApiSuccessResponse<IngredientDTO>) =>
+        unwrapApiResponse(res),
+      invalidatesTags: ['VaultIngredient'],
+    }),
     deleteIngredient: builder.mutation<{ id: string }, string>({
       query: (id) => ({
         url: `/vault/ingredients/${id}`,
@@ -164,6 +181,55 @@ export const vaultApi = studioApi.injectEndpoints({
       transformResponse: (res: ApiSuccessResponse<{ id: string }>) =>
         unwrapApiResponse(res),
       invalidatesTags: ['VaultIngredient'],
+    }),
+
+    getMediaAssets: builder.query<MediaAssetDTO[], MediaAssetCategory | void>({
+      query: (category) =>
+        category ? `/vault/assets?category=${encodeURIComponent(category)}` : '/vault/assets',
+      transformResponse: (res: ApiSuccessResponse<MediaAssetDTO[]>) =>
+        unwrapApiResponse(res),
+      providesTags: ['VaultMediaAsset'],
+    }),
+    uploadMediaAssets: builder.mutation<
+      MediaAssetDTO[],
+      { files: File[]; name?: string; tags?: string[] }
+    >({
+      query: ({ files, name, tags }) => {
+        const formData = new FormData();
+        files.forEach((f) => formData.append('files', f));
+        if (name) formData.append('name', name);
+        if (tags && tags.length > 0) formData.append('tags', tags.join(','));
+        return {
+          url: '/vault/assets',
+          method: 'POST',
+          body: formData,
+        };
+      },
+      transformResponse: (res: ApiSuccessResponse<MediaAssetDTO[]>) =>
+        unwrapApiResponse(res),
+      invalidatesTags: ['VaultMediaAsset'],
+    }),
+    updateMediaAsset: builder.mutation<
+      MediaAssetDTO,
+      { id: string; body: UpdateMediaAssetInput }
+    >({
+      query: ({ id, body }) => ({
+        url: `/vault/assets/${id}`,
+        method: 'PATCH',
+        body,
+      }),
+      transformResponse: (res: ApiSuccessResponse<MediaAssetDTO>) =>
+        unwrapApiResponse(res),
+      invalidatesTags: ['VaultMediaAsset'],
+    }),
+    deleteMediaAsset: builder.mutation<{ id: string }, string>({
+      query: (id) => ({
+        url: `/vault/assets/${id}`,
+        method: 'DELETE',
+      }),
+      transformResponse: (res: ApiSuccessResponse<{ id: string }>) =>
+        unwrapApiResponse(res),
+      invalidatesTags: ['VaultMediaAsset'],
     }),
   }),
 });
@@ -181,5 +247,10 @@ export const {
   useUploadBrandKitLogoMutation,
   useGetIngredientsQuery,
   useCreateIngredientMutation,
+  useUpdateIngredientMutation,
   useDeleteIngredientMutation,
+  useGetMediaAssetsQuery,
+  useUploadMediaAssetsMutation,
+  useUpdateMediaAssetMutation,
+  useDeleteMediaAssetMutation,
 } = vaultApi;

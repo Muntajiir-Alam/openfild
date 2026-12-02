@@ -182,3 +182,16 @@ export async function retryPublishLog(
   await enqueuePublishLog(log, delayMs);
   return toPublishLogDTO(log);
 }
+
+export async function deletePublishLog(
+  logId: string,
+  userId?: string,
+): Promise<{ id: string }> {
+  const log = await PublishLogModel.findById(logId);
+  if (!log) {
+    throw new NotFoundError('PublishLog', logId);
+  }
+  await assertProjectOwnership(log.projectId, userId);
+  await PublishLogModel.findByIdAndDelete(logId);
+  return { id: logId };
+}

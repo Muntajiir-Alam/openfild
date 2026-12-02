@@ -52,8 +52,21 @@ export const createIngredientBodySchema = z.object({
   promptNotes: z.string().trim().max(1000).nullable().optional(),
 });
 
+export const updateIngredientBodySchema = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
+  category: z.enum(INGREDIENT_CATEGORIES).optional(),
+  promptNotes: z.string().trim().max(1000).nullable().optional(),
+});
+
+export const updateMediaAssetBodySchema = z.object({
+  name: z.string().trim().min(1).max(160).optional(),
+  tags: z.array(z.string().trim().min(1).max(40)).max(15).optional(),
+});
+
 export type CreateCharacterBody = z.infer<typeof createCharacterBodySchema>;
 export type UpdateCharacterBody = z.infer<typeof updateCharacterBodySchema>;
 export type CreateBrandKitBody = z.infer<typeof createBrandKitBodySchema>;
 export type UpdateBrandKitBody = z.infer<typeof updateBrandKitBodySchema>;
 export type CreateIngredientBody = z.infer<typeof createIngredientBodySchema>;
+export type UpdateIngredientBody = z.infer<typeof updateIngredientBodySchema>;
+export type UpdateMediaAssetBody = z.infer<typeof updateMediaAssetBodySchema>;

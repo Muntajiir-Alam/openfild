@@ -7,6 +7,7 @@ import { publishProjectBodySchema } from '../publish/publish.schema';
 import * as timelineController from '../timeline/timeline.controller';
 import {
   agentEditBodySchema,
+  copilotChatBodySchema,
   timelineStateSchema,
 } from '../timeline/timeline.schema';
 import * as projectController from './project.controller';
@@ -49,6 +50,12 @@ router.delete(
   '/:id',
   validateRequest({ params: projectIdParamsSchema }),
   asyncHandler(projectController.deleteProject),
+);
+
+router.post(
+  '/:id/duplicate',
+  validateRequest({ params: projectIdParamsSchema }),
+  asyncHandler(projectController.duplicateProject),
 );
 
 router.post(
@@ -97,6 +104,12 @@ router.post(
   '/:id/agent-edit',
   validateRequest({ params: projectIdParamsSchema, body: agentEditBodySchema }),
   asyncHandler(timelineController.agentEdit),
+);
+
+router.post(
+  '/:id/copilot-chat',
+  validateRequest({ params: projectIdParamsSchema, body: copilotChatBodySchema }),
+  asyncHandler(timelineController.copilotChat),
 );
 
 router.post(

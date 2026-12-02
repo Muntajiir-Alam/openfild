@@ -3,10 +3,22 @@ import {
   AUTO_PILOT_MACRO_IDS,
   AspectRatio,
   AutoPilotMacroId,
+  OPUSCAR_STYLES,
   PUBLISH_PLATFORMS,
   PublishPlatform,
+  VideoTemplate,
 } from '@studio/shared-types';
-import { Clapperboard, Palette, Rocket, Sparkles, Users, Zap } from 'lucide-react';
+import {
+  BookmarkPlus,
+  Clapperboard,
+  LayoutTemplate,
+  Palette,
+  Rocket,
+  Sparkles,
+  Trash2,
+  Users,
+  Zap,
+} from 'lucide-react';
 import { FormEvent, useEffect, useState } from 'react';
 import { useAppDispatch, useAppSelector } from '@/app/store';
 import { VoiceSelector } from '@/features/audio/components/VoiceSelector';
@@ -15,25 +27,36 @@ import {
   useGetBrandKitsQuery,
   useGetCharactersQuery,
 } from '@/features/vault/vaultApi';
+import { ConfirmModal } from '@/shared/ui/ConfirmModal';
+import { pushToast } from '@/shared/ui/toastSlice';
 import {
   useAnalyzeProjectMutation,
   useCreateProjectMutation,
+  useDeleteProjectMutation,
   useGetProjectsQuery,
   useStartAutoPilotMutation,
 } from '../projectsApi';
 import { setActiveProjectId, setScriptDraftPreset } from '../projectsSlice';
+import { useCreateTemplateMutation } from '../templatesApi';
+import { TemplateGallery } from './TemplateGallery';
 
 const SAMPLE_SCRIPT = `In the neon-soaked alleys of Neo-Tokyo, autonomous couriers race against midnight curfews.
 Every package carries encrypted memories that nobody is allowed to read.
 When unit 7 intercepts a corrupted drive, the city's entire power grid flickers to life.
 By dawn, only one question remains: who wrote the memory?`;
 
-const STYLE_PRESETS = [
-  { value: 'dark_documentary', label: 'Dark Documentary' },
-  { value: '2d_anime', label: '2D Anime' },
-  { value: 'cinematic_history', label: 'Cinematic History' },
-  { value: 'minimalist_stickman', label: 'Minimalist Stickman' },
-  { value: '3d_pixar', label: '3D Pixar' },
+const STYLE_PRESETS = OPUSCAR_STYLES.map((s) => ({
+  value: s.id,
+  label: `${s.label} — ${s.category}`,
+}));
+
+const VOICE_SPEED_OPTIONS = [
+  { value: '-15%', label: 'Slow (-15%)' },
+  { value: '-5%', label: 'Relaxed (-5%)' },
+  { value: '+0%', label: 'Normal (0%)' },
+  { value: '+5%', label: 'Crisp (+5%)' },
+  { value: '+12%', label: 'Fast (+12%)' },
+  { value: '+20%', label: 'Viral Rapid (+20%)' },
 ];
 
 const MACRO_LABELS: Record<AutoPilotMacroId, string> = {
@@ -57,6 +80,15 @@ export function ScriptEditor() {
     useAnalyzeProjectMutation();
   const [startAutoPilot, { isLoading: isStartingAutoPilot, error: autoPilotError }] =
     useStartAutoPilotMutation();
+  const [deleteProject] = useDeleteProjectMutation();
+  const [createTemplate, { isLoading: isSavingTemplate }] =
+    useCreateTemplateMutation();
+
+  const [showTemplates, setShowTemplates] = useState(false);
+  const [pendingDeleteProject, setPendingDeleteProject] = useState<{
+    id: string;
+    title: string;
+  } | null>(null);
 
   const [title, setTitle] = useState(scriptDraftPreset?.title ?? '');
   const [rawScript, setRawScript] = useState(scriptDraftPreset?.rawScript ?? '');
@@ -67,8 +99,9 @@ export function ScriptEditor() {
     scriptDraftPreset?.aspectRatio ?? '9:16',
   );
   const [voiceId, setVoiceId] = useState(
-    scriptDraftPreset?.voiceId ?? 'en-US-AriaNeural',
+    scriptDraftPreset?.voiceId ?? 'hi-IN-MadhurNeural',
   );
+  const [voiceSpeed, setVoiceSpeed] = useState('+5%');
   const [bgmVolume, setBgmVolume] = useState(0.2);
 
   // Phase 7: Full Auto-Pilot state
@@ -136,6 +169,7 @@ export function ScriptEditor() {
         stylePreset,
         aspectRatio,
         voiceId,
+        voiceSpeed,
         bgmVolume,
         brandKitId: selectedBrandKitId || null,
         characterIds: selectedCharacterIds,
@@ -161,8 +195,84 @@ export function ScriptEditor() {
     }
   };
 
+  const handleApplyTemplate = (tpl: VideoTemplate) => {
+    setTitle(tpl.title.replace(/^[^\p{L}\p{N}]+/u, '').trim() || tpl.title);
+    setRawScript(tpl.rawScript);
+    setStylePreset(tpl.stylePreset);
+    setAspectRatio(tpl.aspectRatio);
+    setVoiceId(tpl.voiceId);
+    setShowTemplates(false);
+    dispatch(
+      pushToast({
+        title: 'Template loaded into Script Studio',
+        message: 'Edit anything or click Analyze Script / Generate Full Video.',
+        variant: 'success',
+      }),
+    );
+  };
+
+  const handleSaveAsTemplate = async () => {
+    if (title.trim().length < 2 || rawScript.trim().length < 10) {
+      dispatch(
+        pushToast({
+          title: 'Enter a title & script first to save as template',
+          variant: 'info',
+        }),
+      );
+      return;
+    }
+    try {
+      await createTemplate({
+        title: title.trim(),
+        description: `Custom ${aspectRatio} template using ${stylePreset}`,
+        rawScript: rawScript.trim(),
+        stylePreset,
+        voiceId,
+        aspectRatio,
+      }).unwrap();
+      dispatch(
+        pushToast({
+          title: 'Saved to My Templates',
+          variant: 'success',
+        }),
+      );
+    } catch {
+      dispatch(
+        pushToast({
+          title: 'Failed to save template',
+          variant: 'error',
+        }),
+      );
+    }
+  };
+
   return (
-    <div className="grid grid-cols-12 gap-5">
+    <div className="space-y-5">
+      {/* Collapsible Ready-Made Template Gallery */}
+      {showTemplates && (
+        <div className="rounded-2xl border border-[#C8DEC9] bg-white p-6 shadow-sm">
+          <div className="mb-4 flex items-center justify-between gap-3">
+            <div>
+              <h3 className="text-base font-semibold text-[#111827]">
+                Ready-Made Video Templates
+              </h3>
+              <p className="text-xs text-[#6B7280]">
+                Pick any Hindi or English template — script, Opuscar style &amp; voice auto-load in 1 click.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowTemplates(false)}
+              className="rounded-full border border-[#E6EBE8] bg-[#F5F7F6] px-3 py-1 text-xs font-semibold text-[#111827] hover:bg-gray-200"
+            >
+              Close Templates
+            </button>
+          </div>
+          <TemplateGallery onSelectTemplate={handleApplyTemplate} />
+        </div>
+      )}
+
+      <div className="grid grid-cols-12 gap-5">
       <div className="col-span-12 rounded-2xl border border-[#E6EBE8] bg-white p-6 shadow-sm lg:col-span-8">
         <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
@@ -174,17 +284,27 @@ export function ScriptEditor() {
                 New Video Automation Project
               </h2>
               <p className="text-xs text-[#6B7280]">
-                Analyze your script via LLM or unleash Full Auto-Pilot end-to-end.
+                Start from scratch, use a ready-made template, or unleash Full Auto-Pilot.
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={handleLoadSample}
-            className="rounded-full border border-[#E6EBE8] bg-[#F5F7F6] px-4 py-1.5 text-xs font-semibold text-[#111827] transition hover:bg-[#DCEADF] hover:text-[#15803D]"
-          >
-            Load Sample Script
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowTemplates((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#C8DEC9] bg-[#DCEADF] px-4 py-1.5 text-xs font-semibold text-[#15803D] transition hover:bg-[#cde0d1]"
+            >
+              <LayoutTemplate className="h-3.5 w-3.5" />
+              {showTemplates ? 'Hide Templates' : 'Browse Templates'}
+            </button>
+            <button
+              type="button"
+              onClick={handleLoadSample}
+              className="rounded-full border border-[#E6EBE8] bg-[#F5F7F6] px-4 py-1.5 text-xs font-semibold text-[#111827] transition hover:bg-[#DCEADF] hover:text-[#15803D]"
+            >
+              Sample Script
+            </button>
+          </div>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-5">
@@ -312,21 +432,39 @@ export function ScriptEditor() {
             </div>
           </div>
 
-          <div>
-            <div className="mb-1.5 flex items-center justify-between">
-              <label className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">
-                BGM Volume ({Math.round(bgmVolume * 100)}%)
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">
+                Voice Speed
               </label>
+              <select
+                value={voiceSpeed}
+                onChange={(e) => setVoiceSpeed(e.target.value)}
+                className="w-full rounded-xl border border-[#E6EBE8] bg-[#F5F7F6] px-3 py-2 text-xs font-medium text-[#111827] focus:border-[#22C55E] focus:bg-white focus:outline-none"
+              >
+                {VOICE_SPEED_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
             </div>
-            <input
-              type="range"
-              min={0}
-              max={1}
-              step={0.05}
-              value={bgmVolume}
-              onChange={(e) => setBgmVolume(Number(e.target.value))}
-              className="w-full accent-[#22C55E]"
-            />
+            <div>
+              <div className="mb-1.5 flex items-center justify-between">
+                <label className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">
+                  BGM Volume ({Math.round(bgmVolume * 100)}%)
+                </label>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={bgmVolume}
+                onChange={(e) => setBgmVolume(Number(e.target.value))}
+                className="mt-2 w-full accent-[#22C55E]"
+              />
+            </div>
           </div>
 
           <div>
@@ -468,7 +606,17 @@ export function ScriptEditor() {
             </div>
           )}
 
-          <div className="flex justify-end">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              disabled={isSavingTemplate}
+              onClick={() => void handleSaveAsTemplate()}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#E6EBE8] bg-[#F5F7F6] px-4 py-2 text-xs font-semibold text-[#111827] transition hover:bg-[#DCEADF] hover:text-[#15803D] disabled:opacity-50"
+            >
+              <BookmarkPlus className="h-3.5 w-3.5 text-[#15803D]" />
+              {isSavingTemplate ? 'Saving...' : 'Save as Template'}
+            </button>
+
             <button
               type="submit"
               disabled={isSubmitting}
@@ -497,10 +645,10 @@ export function ScriptEditor() {
             Studio Tip
           </p>
           <p className="mt-2 text-sm font-semibold text-[#111827]">
-            3-Second Viral Hook Rule
+            13 Opuscar Visual Styles + Templates
           </p>
           <p className="mt-1 text-xs leading-relaxed text-[#15803D]/90">
-            Enable Full Auto-Pilot to go from raw script to a fully styled, captioned 1080p MP4 in one click.
+            Click &quot;Browse Templates&quot; to start with ready-made viral formats, or enable Full Auto-Pilot for end-to-end 1080p MP4 production.
           </p>
         </div>
 
@@ -509,36 +657,68 @@ export function ScriptEditor() {
             All Projects ({projects.length})
           </h3>
           <p className="mt-0.5 text-xs text-[#6B7280]">
-            Open any project directly in Scene Studio
+            Open or delete any project from your workspace
           </p>
           <div className="mt-4 max-h-80 space-y-2 overflow-y-auto">
             {projects.length === 0 ? (
               <p className="py-4 text-xs text-[#6B7280]">No projects created yet.</p>
             ) : (
               projects.map((p) => (
-                <button
+                <div
                   key={p.id}
-                  type="button"
-                  onClick={() => dispatch(setActiveProjectId(p.id))}
-                  className="flex w-full items-center justify-between rounded-xl border border-[#E6EBE8] bg-[#F5F7F6] px-3 py-2.5 text-left transition hover:border-[#22C55E]/50 hover:bg-[#DCEADF]/40"
+                  className="flex w-full items-center justify-between gap-2 rounded-xl border border-[#E6EBE8] bg-[#F5F7F6] px-3 py-2.5 transition hover:border-[#22C55E]/50 hover:bg-[#DCEADF]/40"
                 >
-                  <div className="min-w-0 pr-2">
+                  <button
+                    type="button"
+                    onClick={() => dispatch(setActiveProjectId(p.id))}
+                    className="min-w-0 flex-1 text-left"
+                  >
                     <p className="truncate text-xs font-semibold text-[#111827]">
                       {p.title}
                     </p>
                     <p className="text-[10px] text-[#6B7280]">
                       {p.aspectRatio} · {p.stylePreset}
                     </p>
-                  </div>
+                  </button>
                   <span className="shrink-0 rounded-full bg-[#FEF3C7] px-2 py-0.5 text-[10px] font-semibold text-[#92400E]">
                     {p.status}
                   </span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPendingDeleteProject({ id: p.id, title: p.title })
+                    }
+                    title={`Delete ${p.title}`}
+                    className="shrink-0 rounded-full p-1 text-gray-400 hover:bg-red-50 hover:text-[#EF4444]"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               ))
             )}
           </div>
         </div>
       </div>
+      </div>
+
+      <ConfirmModal
+        open={Boolean(pendingDeleteProject)}
+        title="Delete Project?"
+        description={`Permanently delete "${pendingDeleteProject?.title}" and all its generated scenes, audio, and videos?`}
+        onCancel={() => setPendingDeleteProject(null)}
+        onConfirm={async () => {
+          if (!pendingDeleteProject) return;
+          await deleteProject(pendingDeleteProject.id).unwrap();
+          dispatch(
+            pushToast({
+              title: 'Project deleted',
+              message: pendingDeleteProject.title,
+              variant: 'info',
+            }),
+          );
+          setPendingDeleteProject(null);
+        }}
+      />
     </div>
   );
 }

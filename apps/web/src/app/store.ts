@@ -5,6 +5,7 @@ import { jobsReducer } from '@/features/jobs/jobsSlice';
 import { projectsReducer } from '@/features/projects/projectsSlice';
 import { timelineReducer } from '@/features/timeline/timelineSlice';
 import { studioApi } from '@/shared/api/studioApi';
+import { toastReducer } from '@/shared/ui/toastSlice';
 
 export const store = configureStore({
   reducer: {
@@ -13,6 +14,7 @@ export const store = configureStore({
     projects: projectsReducer,
     jobs: jobsReducer,
     timeline: timelineReducer,
+    toast: toastReducer,
   },
   middleware: (getDefaultMiddleware) =>
     getDefaultMiddleware().concat(studioApi.middleware),

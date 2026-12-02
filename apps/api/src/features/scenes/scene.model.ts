@@ -31,6 +31,7 @@ export interface IScene extends Document {
   mood: string | null;
   estimatedDurationSec: number | null;
   characterSheetIds: string[];
+  voiceIdOverride?: string | null;
   audioUrl: string | null;
   wordTimestamps: WordTimestamp[] | Record<string, unknown> | null;
   durationMs: number | null;
@@ -87,6 +88,7 @@ const sceneSchema = new Schema<IScene>(
     mood: { type: String, default: null },
     estimatedDurationSec: { type: Number, default: null, min: 1 },
     characterSheetIds: { type: [String], default: [] },
+    voiceIdOverride: { type: String, default: null },
     audioUrl: { type: String, default: null },
     wordTimestamps: { type: Schema.Types.Mixed, default: null },
     durationMs: { type: Number, default: null, min: 0 },
@@ -130,6 +132,7 @@ export function toSceneDTO(doc: IScene): SceneDTO {
     mood: doc.mood ?? null,
     estimatedDurationSec: doc.estimatedDurationSec ?? null,
     characterSheetIds: doc.characterSheetIds,
+    voiceIdOverride: doc.voiceIdOverride ?? null,
     audioUrl: doc.audioUrl,
     wordTimestamps: doc.wordTimestamps,
     durationMs: doc.durationMs,

@@ -9,6 +9,8 @@ import {
 import {
   Check,
   Film,
+  FolderOpen,
+  Globe,
   Image as ImageIcon,
   Layers,
   Loader2,
@@ -23,10 +25,14 @@ import {
 import { ChangeEvent, DragEvent, useEffect, useState } from 'react';
 import { useAppDispatch } from '@/app/store';
 import {
+  useAssignMediaToSceneMutation,
   useAttachMediaToSceneMutation,
+  useDeleteSceneTakeMutation,
   useGenerateSceneTakesMutation,
   useSelectSceneTakeMutation,
 } from '@/features/scenes/scenesApi';
+import { VideoCrawlerModal } from '@/features/scenes/components/VideoCrawlerModal';
+import { AssetPickerModal } from '@/features/vault/components/AssetPickerModal';
 import {
   useCreateIngredientMutation,
   useDeleteIngredientMutation,
@@ -61,6 +67,11 @@ export function VisualComposerModal({
     useSelectSceneTakeMutation();
   const [attachMedia, { isLoading: isAttachingMedia, error: attachError }] =
     useAttachMediaToSceneMutation();
+  const [assignMedia] = useAssignMediaToSceneMutation();
+  const [deleteTake] = useDeleteSceneTakeMutation();
+
+  const [assetPickerOpen, setAssetPickerOpen] = useState(false);
+  const [videoCrawlerOpen, setVideoCrawlerOpen] = useState(false);
 
   const [prompt, setPrompt] = useState(scene.visualPrompt);
   const [takeCount, setTakeCount] = useState<1 | 2 | 4>(2);
@@ -540,25 +551,45 @@ export function VisualComposerModal({
               </div>
             </div>
 
-            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[#0F1712] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1C2A21]">
-              {isAttachingMedia ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-[#22C55E]" />
-              ) : (
-                <Upload className="h-3.5 w-3.5 text-[#22C55E]" />
-              )}
-              Upload Clip / Image
-              <input
-                type="file"
-                accept=".png,.jpg,.jpeg,.webp,.mp4,.webm"
-                disabled={isAttachingMedia}
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) void handleAttachCustomFile(file);
-                  e.target.value = '';
-                }}
-                className="hidden"
-              />
-            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setAssetPickerOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#E6EBE8] bg-[#F5F7F6] px-3.5 py-2 text-xs font-semibold text-[#111827] hover:border-[#22C55E]"
+              >
+                <FolderOpen className="h-3.5 w-3.5 text-[#15803D]" />
+                Vault Assets
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setVideoCrawlerOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#C8DEC9] bg-[#DCEADF] px-3.5 py-2 text-xs font-semibold text-[#15803D] hover:bg-[#cde0d1]"
+              >
+                <Globe className="h-3.5 w-3.5" />
+                Free Video / MP4
+              </button>
+
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[#0F1712] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1C2A21]">
+                {isAttachingMedia ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#22C55E]" />
+                ) : (
+                  <Upload className="h-3.5 w-3.5 text-[#22C55E]" />
+                )}
+                Upload Clip / Image
+                <input
+                  type="file"
+                  accept=".png,.jpg,.jpeg,.webp,.mp4,.webm"
+                  disabled={isAttachingMedia}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) void handleAttachCustomFile(file);
+                    e.target.value = '';
+                  }}
+                  className="hidden"
+                />
+              </label>
+            </div>
           </div>
 
           {/* Takes Filmstrip Grid */}
@@ -625,25 +656,42 @@ export function VisualComposerModal({
                         <p className="line-clamp-2 text-[11px] text-[#6B7280]">
                           {take.prompt || 'Custom uploaded take'}
                         </p>
-                        <button
-                          type="button"
-                          disabled={isActive || isSelectingTake}
-                          onClick={() => void handleSetTakeActive(take)}
-                          className={`inline-flex w-full items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-semibold transition ${
-                            isActive
-                              ? 'bg-[#DCEADF] text-[#15803D]'
-                              : 'bg-[#0F1712] text-white hover:bg-[#1C2A21]'
-                          }`}
-                        >
-                          {isActive ? (
-                            <>
-                              <Check className="h-3 w-3" />
-                              Active on Timeline
-                            </>
-                          ) : (
-                            'Set Active on Timeline'
-                          )}
-                        </button>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={isActive || isSelectingTake}
+                            onClick={() => void handleSetTakeActive(take)}
+                            className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-semibold transition ${
+                              isActive
+                                ? 'bg-[#DCEADF] text-[#15803D]'
+                                : 'bg-[#0F1712] text-white hover:bg-[#1C2A21]'
+                            }`}
+                          >
+                            {isActive ? (
+                              <>
+                                <Check className="h-3 w-3" />
+                                Active on Timeline
+                              </>
+                            ) : (
+                              'Set Active on Timeline'
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void deleteTake({
+                                sceneId: scene.id,
+                                projectId: project.id,
+                                takeId: take.id,
+                              })
+                            }
+                            title="Delete take"
+                            className="rounded-full border border-[#E6EBE8] bg-[#F5F7F6] p-1.5 text-[#EF4444] hover:bg-red-50"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                       </div>
                     </div>
                   );
@@ -653,6 +701,40 @@ export function VisualComposerModal({
           </div>
         </div>
       </div>
+
+      <AssetPickerModal
+        open={assetPickerOpen}
+        title={`Pick Media Asset for Scene #${scene.orderIndex}`}
+        allowedCategories={['image', 'video']}
+        onSelect={async (asset) => {
+          const mediaType = asset.category === 'video' ? 'video' : 'image';
+          await assignMedia({
+            sceneId: scene.id,
+            projectId: project.id,
+            mediaUrl: asset.mediaUrl,
+            mediaType,
+            label: asset.name,
+          }).unwrap();
+          dispatch(
+            updateVisualClip({
+              sceneId: scene.id,
+              mediaUrl: asset.mediaUrl,
+              mediaType,
+            }),
+          );
+          setAssetPickerOpen(false);
+        }}
+        onClose={() => setAssetPickerOpen(false)}
+      />
+
+      <VideoCrawlerModal
+        open={videoCrawlerOpen}
+        sceneId={scene.id}
+        projectId={project.id}
+        aspectRatio={project.aspectRatio}
+        initialQuery={prompt || scene.narrationText}
+        onClose={() => setVideoCrawlerOpen(false)}
+      />
     </div>
   );
 }

@@ -11,7 +11,7 @@ export const SMART_SILENCE_TRIM_FILTER =
   'silenceremove=start_periods=1:start_silence=0.15:start_threshold=-40dB:stop_periods=-1:stop_silence=0.25:stop_threshold=-40dB';
 
 export const STUDIO_VOICE_EQ_FILTER =
-  'highpass=f=80,acompressor=threshold=-18dB:ratio=3:attack=5:release=50,equalizer=f=120:t=q:w=1:g=2';
+  'highpass=f=80,acompressor=threshold=-18dB:ratio=3:attack=5:release=50,equalizer=f=120:t=q:w=1:g=2,loudnorm=I=-14:TP=-1.5:LRA=11';
 
 export function realignWordTimestamps(
   words: WordTimestamp[],

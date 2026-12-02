@@ -33,3 +33,9 @@ export async function resumeBatch(req: AuthenticatedRequest, res: Response): Pro
   const batch = await batchService.resumeBatch(req.params.id as string, userId);
   sendSuccess(res, batch);
 }
+
+export async function deleteBatch(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const userId = requireAuthUserId(req);
+  const result = await batchService.deleteBatch(req.params.id as string, userId);
+  sendSuccess(res, result);
+}

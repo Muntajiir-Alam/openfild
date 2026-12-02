@@ -16,6 +16,7 @@ import { SceneBoard } from './features/scenes/components/SceneBoard';
 import { VaultPage } from './features/vault/VaultPage';
 import { AppSidebar } from './shared/ui/AppSidebar';
 import { CommandPalette } from './shared/ui/CommandPalette';
+import { ToastContainer } from './shared/ui/ToastContainer';
 import { TopBar } from './shared/ui/TopBar';
 
 export function App() {
@@ -110,6 +111,7 @@ export function App() {
       </div>
       <CommandPalette />
       <FloatingRenderPill />
+      <ToastContainer />
     </div>
   );
 }
